@@ -7,7 +7,7 @@
 <meta name="description" content="One page for the day: the one thing, today, every part of life, and what's coming.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261112T204119">
+<meta name="landing-build" content="20261130T140303">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -314,7 +314,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 .hcal button.no { border: 1.5px solid var(--ink-2); color: var(--muted); text-decoration: line-through; }
 .hcal button.tod { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink-2); }
 .hcal button[disabled] { border: 0; color: var(--line); cursor: default; }
-.hedit label { font-family: var(--font-ui); font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.hedit label, .addf label { font-family: var(--font-ui); font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
 .hidea { border-top: 1px solid var(--line); padding: 12px 0; display: flex; flex-direction: column; gap: 6px; }
 .hidea:first-child { border-top: 0; padding-top: 0; }
 .hidea h3 { font-family: var(--font-display); font-weight: 700; font-size: 19px; line-height: 1.2; }
@@ -323,6 +323,24 @@ ul { list-style: none; margin: 0; padding: 0; }
 .hwhy b { font-family: var(--font-display); font-weight: 700; font-size: 16.5px; color: var(--ink); }
 .howto { margin: 0; padding-left: 22px; list-style: decimal; display: flex; flex-direction: column; gap: 4px; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+/* Add to The Landing: four kinds to pick from, then one small form, then what he has added */
+.kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 560px) { .kinds { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.kind { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; min-width: 0; min-height: 62px; padding: 9px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.kind:hover { border-color: var(--ink-2); }
+.kind b { font-family: var(--font-display); font-weight: 700; font-size: 18px; line-height: 1.15; }
+.kind span { font-family: var(--font-ui); font-size: 13px; color: var(--muted); }
+.kind[aria-pressed="true"] { border-color: var(--pick); box-shadow: inset 0 0 0 1.5px var(--pick); }
+.chip[aria-pressed="true"] { background: var(--pick); border-color: var(--pick); color: var(--pick-ink); }
+.addf { gap: 12px; }
+.addf textarea.field { resize: vertical; min-height: 84px; line-height: 1.45; }
+.addf input[type="date"], .addf input[type="time"] { max-width: 220px; }
+.mine { display: flex; flex-direction: column; gap: 12px; }
+.mrow { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.mrow:first-of-type { border-top: 1px solid var(--line); }
+.mrow > span { min-width: 0; overflow-wrap: anywhere; }
+.mrow .mt { font-family: var(--font-display); font-weight: 600; font-size: 17px; }
+.mrow .link { flex: none; min-height: 32px; padding: 2px 0; font-size: 15px; }
 
 /* Tab bar */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 20; }
@@ -384,6 +402,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
         <button class="btn primary" type="button" data-act="capture">Add</button>
         <button class="btn" type="button" id="micBtn" hidden>Speak</button>
       </div>
+      <div class="row"><button class="link" type="button" data-act="addgo" data-id="">Set a reminder, a check-in or a habit</button></div>
       <ul class="caplist" id="capList"></ul>
     </section>
     <div id="todayWins"></div>

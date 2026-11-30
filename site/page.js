@@ -16,6 +16,7 @@
     view: 'today', openLoops: {}, openAreas: {}, help: {}, dropArm: null,
     multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '',
     habits: {}, gotHabits: false, hEdit: null, hArm: null, hWhy: false,
+    add: '', addR: { due: '', time: '', repeat: '' }, addC: { ans: 'yesno', freq: 'daily', days: [] }, addO: '', remAll: false, mArm: null,
     tts: null, speaking: false, dict: null, listening: false, sample: null
   };
 
@@ -99,7 +100,16 @@
   const checkin = () => S.checkins[todayYMD()] || {};
   const cfgList = k => (Array.isArray(S.config[k]) ? S.config[k] : []);
   const DEF_CHECKS = [{ id: 'energy', label: 'Energy right now', options: [{ v: 'low', t: 'Low' }, { v: 'ok', t: 'OK' }, { v: 'good', t: 'Good' }] }];
-  const checks = () => { const c = cfgList('checkin').filter(x => x && x.id && Array.isArray(x.options) && x.options.length); return c.length ? c : DEF_CHECKS; };
+  /* The day's checks: the ones in his settings, plus check-ins he has just added and the next pass hasn't filed yet,
+     less the ones he asked to stop, and only on the days each one is for. */
+  const checks = () => {
+    const stop = {}; pend('stopcheck').forEach(x => { stop[String(x.value || '')] = true; });
+    const c = cfgList('checkin').filter(x => x && x.id && Array.isArray(x.options) && x.options.length);
+    const have = {}; c.forEach(x => { have[x.id] = true; });
+    const mine = pendChecks().filter(x => !have[x.id]);
+    if (!c.length && !mine.length) return DEF_CHECKS;
+    return c.concat(mine).filter(x => !stop[x.id] && onToday(x));
+  };
   const weekItems = () => { const w = S.week; return ((w && Array.isArray(w.items) && w.items.length) ? w.items : cfgList('weekly')).filter(x => x && x.id && x.label); };
   const BLOCKS = [['time', 'Ran out of time'], ['energy', 'Low energy'], ['start', 'Not sure how to start'], ['dread', 'Dreading it'], ['waiting', 'Waiting on someone'], ['unneeded', 'Not needed now']];
   const CHIP_RE = /^(I finished|Don't let me forget|An idea:|For Sunday:|About this page:)\s*/i;
@@ -216,7 +226,7 @@
           '<div class="row">' + (st !== 'seen' && L.status !== 'done' ? '<button class="btn small primary" type="button" data-act="handseen" data-id="' + id + '">' + (r.finishes ? 'Looks good. That\'s done.' : 'Looks good') + '</button>' : '') +
           '<button class="btn small" type="button" data-act="handfixopen" data-id="' + id + '">' + (st === 'cant' ? 'Answer Claude' : 'Change something') + '</button></div>') : '') + '</div>';
     }
-    const canHand = L.status === 'open' || L.status === 'unsure';
+    const canHand = (L.status === 'open' || L.status === 'unsure') && L.kind !== 'reminder';
     if (!live || !canTellLoop(L)) return '';
     if (S.handTell[L.id]) return '<div class="hand offer">' + field(TELL_PH, 'handtell', 'Send to Claude') +
       '<div class="row"><button class="link" type="button" data-act="handtellopen" data-id="' + id + '">Never mind</button></div></div>';
@@ -319,7 +329,7 @@
     const H = building();
     if (!H) {
       if (hQuiet()) return '';
-      const n = habitList().filter(x => x.status === 'idea').length; const kept = habitList().some(x => x.status === 'kept');
+      const n = habitList().filter(x => x.status === 'idea' || (x.status === 'paused' && !x.startedOn)).length; const kept = habitList().some(x => x.status === 'kept');
       return '<section class="habit" aria-label="One habit at a time"><div class="eyebrow">One habit at a time</div>' +
         '<p>' + (kept ? 'Nothing in the making right now. Ready for the next one?' : 'Build one small habit, tied to something you already do. The page asks once a day whether it happened.') + (n ? ' ' + n + (n === 1 ? ' is' : ' are') + ' ready to pick from.' : '') + '</p>' +
         '<div class="row"><button class="btn small primary" type="button" data-act="hgo">' + (n ? 'Pick one' : 'Write one') + '</button><button class="btn small quiet" type="button" data-act="hquiet">Not now</button></div></section>';
@@ -352,8 +362,9 @@
       inp('tiny', 'hTiny', 'I will… (the two-minute version; it counts in full)', 'put my shoes on and walk to the mailbox', 200) +
       '<div class="seg"><span class="meta">Which part of the day is that?</span><div class="row">' + WHENS.map(w => '<button class="btn small" type="button" data-act="hwhen" data-id="' + w[0] + '" aria-pressed="' + (E.when === w[0] ? 'true' : 'false') + '">' + w[1] + '</button>').join('') + '</div></div>' +
       inp('after', 'hAfter', 'Something good right after (optional)', 'the first coffee', 120) +
-      '<div class="row"><button class="btn primary" type="button" data-act="hsave">' + (live ? 'Save' : 'Start it') + '</button><button class="btn quiet" type="button" data-act="hcancel">Cancel</button></div>' +
-      (live ? '' : '<p class="meta">Starting one pauses any other habit in the making. One at a time.</p>') + '</div>';
+      '<div class="row"><button class="btn primary" type="button" data-act="hsave">' + (live ? 'Save' : 'Start it now') + '</button>' +
+      (live ? '' : '<button class="btn" type="button" data-act="hlater">Save it for later</button>') + '<button class="btn quiet" type="button" data-act="hcancel">Cancel</button></div>' +
+      (live ? '' : '<p class="meta">' + (building() ? 'Starting it now pauses “' + esc(building().title || 'the one in the making') + '”. One at a time. Saved for later, it waits its turn under One habit at a time.' : 'Saved for later, it waits its turn under One habit at a time until you start it.') + '</p>') + '</div>';
   }
   /* The whole of it, under Check in: the habit in the making, the ones waiting, the ones built, and the reasons. */
   function habitSection() {
@@ -363,7 +374,8 @@
     const paused = all.filter(x => x.status === 'paused');
     const kept = all.filter(x => x.status === 'kept').sort((a, b) => String(a.keptOn || '').localeCompare(String(b.keptOn || '')));
     let h = '<section class="sec" id="habitSec" aria-labelledby="ciH"><h2 class="h" id="ciH">One habit at a time</h2>';
-    if (S.hEdit) h += habitEditor();
+    const ed = !!S.hEdit && S.hEdit.from !== 'add';   // a habit begun under Add to The Landing is written up there
+    if (ed) h += habitEditor();
     else if (H) {
       const st = hStats(H); const id = esc(H.id);
       const feels = Object.keys(H.feel || {}).filter(d => validYMD(d) && H.feel[d] && d >= st.start).sort().slice(-4).map(d => esc(fShort.format(asDate(d))) + ', “' + esc(String((FEELS.find(f => f[0] === H.feel[d]) || [])[1] || '')) + '”').join(' · ');
@@ -377,13 +389,13 @@
       h += '<p>' + (kept.length ? 'Ready for the next one? ' : '') + 'Pick one habit, tie it to something you already do, and make it small enough to do on a bad day. The page asks once a day whether it happened.</p>' +
         (ideas.length || paused.length ? '' : '<p class="meta">No suggestions are here yet. They arrive with the next edition. You can write your own now.</p>');
     }
-    if (!S.hEdit) {
+    if (!ed) {
       const pick = ideas.concat(paused);
       if (pick.length) {
         h += '<div class="card">' + (H ? '<p class="meta">Waiting their turn, for when this one is built or set down:</p>' : '') + '<div>' + pick.map(x => {
-          const xid = esc(x.id); const arm = S.hArm === 'start:' + x.id;
-          return '<div class="hidea"><h3>' + esc(x.title || 'A habit') + (x.status === 'paused' ? ' <span class="meta">paused</span>' : '') + '</h3><p class="plan">' + planHtml(x) + '</p>' + (x.why ? '<p class="meta">' + esc(x.why) + '</p>' : '') +
-            '<div class="row"><button class="btn small' + (H ? '' : ' primary') + '" type="button" data-act="hstart" data-id="' + xid + '">' + (arm ? 'Tap again: it pauses the current one' : x.status === 'paused' ? 'Pick it back up' : 'Start this one') + '</button>' +
+          const xid = esc(x.id); const arm = S.hArm === 'start:' + x.id; const resumed = x.status === 'paused' && !!x.startedOn;   // paused with no start date: saved for later
+          return '<div class="hidea"><h3>' + esc(x.title || 'A habit') + (x.status === 'paused' ? ' <span class="meta">' + (resumed ? 'paused' : 'saved for later') + '</span>' : '') + '</h3><p class="plan">' + planHtml(x) + '</p>' + (x.why ? '<p class="meta">' + esc(x.why) + '</p>' : '') +
+            '<div class="row"><button class="btn small' + (H ? '' : ' primary') + '" type="button" data-act="hstart" data-id="' + xid + '">' + (arm ? 'Tap again: it pauses the current one' : resumed ? 'Pick it back up' : 'Start this one') + '</button>' +
             '<button class="link" type="button" data-act="hedit" data-id="' + xid + '">Change the words first</button></div></div>';
         }).join('') + '</div></div>';
       }
@@ -391,6 +403,163 @@
     }
     if (kept.length) h += '<div><p class="meta">Habits you’ve built:</p><ul class="wins">' + kept.map(x => '<li>' + esc(x.title || cleanTiny(x.tiny)) + (validYMD(x.keptOn) ? ' <span class="meta">since ' + esc(fShort.format(asDate(x.keptOn))) + '</span>' : '') + '</li>').join('') + '</ul></div>';
     return h + '<div class="row"><button class="link" type="button" data-act="hwhy" aria-expanded="' + (S.hWhy ? 'true' : 'false') + '">' + (S.hWhy ? 'Hide the reasons' : 'Why it works this way') + '</button></div>' + (S.hWhy ? hWhyHtml() : '') + '</section>';
+  }
+
+  /* ---------- Add to The Landing: a reminder, a check-in, a habit, or anything else ----------
+     What he adds goes into the inbox as a capture whose ref says what it is, with a small JSON value:
+     add/reminder {t, due, time, repeat}; add/check {id, label, options [{v, t}], days}; add/stopcheck (value: a check's id);
+     add/other (his words; value: an optional hint); add/done/<inbox id> (he did a reminder the next pass hasn't filed).
+     The next pass files each one: a reminder becomes a loop of kind "reminder" with due, time and repeat; a check-in joins
+     meta/config.checkin under the id it was given. Until then the page shows it straight from the inbox, so nothing waits.
+     A habit is written to habits directly, as the habit editor always has. Every write here is one the phone app may make. */
+  const ADD_REF = /^add\//;
+  const pend = kind => S.inbox.filter(x => x.ref === 'add/' + kind && !x.deleted);
+  const addVal = x => { try { const v = JSON.parse(String((x && x.value) || '')); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const dowOf = ymd => asDate(ymd).getUTCDay();
+  const onToday = c => !Array.isArray(c.days) || !c.days.length || c.days.indexOf(dowOf(todayYMD())) >= 0;
+  const pendChecks = () => pend('check').map(x => Object.assign({}, addVal(x), { pending: x.id, mine: true })).filter(x => x.id && x.label && Array.isArray(x.options) && x.options.length);
+  const daysText = days => {
+    const d = (Array.isArray(days) ? days : []).filter(n => n >= 0 && n <= 6).sort();
+    if (!d.length || d.length === 7) return 'every day';
+    if (d.join() === '1,2,3,4,5') return 'weekdays';
+    if (d.join() === '0,6') return 'weekends';
+    return d.map(n => DOW[n]).join(', ');
+  };
+  const REPEATS = [['', 'Just once'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['monthly', 'Every month']];
+  const PARTS = [['morning', 'Morning'], ['afternoon', 'Afternoon'], ['evening', 'Evening']];
+  const repeatText = r => (REPEATS.find(x => x[0] === r && r) || ['', ''])[1];
+  /* "15:00" -> "3:00 PM"; "morning" -> "Morning"; a time the run wrote as "3:00 PM" stays as it is. */
+  function timeText(t) {
+    const s = String(t || ''); const m = /^(\d{1,2}):(\d{2})$/.exec(s);
+    if (m) { const h = Number(m[1]) % 24; return ((h % 12) || 12) + ':' + m[2] + (h < 12 ? ' AM' : ' PM'); }
+    const p = PARTS.find(x => x[0] === s.toLowerCase()); return p ? p[1] : s;
+  }
+  function timeSort(t) {
+    const s = String(t || ''); const m = /^(\d{1,2}):(\d{2})$/.exec(s); if (m) return Number(m[1]) + Number(m[2]) / 60;
+    const c = clockOf(s); if (c != null) return c;
+    return /morn/i.test(s) ? 9 : /after/i.test(s) ? 14 : /even|night/i.test(s) ? 19 : 24;
+  }
+  /* The day a reminder next falls on, on or after `from`. A one-time reminder keeps its own day. */
+  function nextOn(due, rep, from) {
+    if (!validYMD(due)) return '';
+    if (!rep || due >= from) return due;
+    if (rep === 'daily') return from;
+    if (rep === 'weekdays') { let d = from; while (dowOf(d) === 0 || dowOf(d) === 6) d = addDays(d, 1); return d; }
+    if (rep === 'weekly') return addDays(due, Math.ceil(dayDiff(from, due) / 7) * 7);
+    if (rep === 'monthly') {
+      const want = Number(due.slice(8)); let y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7));
+      for (let i = 0; i < 3; i++) {
+        const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const d = y + '-' + String(m).padStart(2, '0') + '-' + String(Math.min(want, last)).padStart(2, '0');
+        if (d >= from) return d;
+        m++; if (m > 12) { m = 1; y++; }
+      }
+    }
+    return due;
+  }
+  const dayOfIso = iso => (Date.parse(iso || '') ? fYMD.format(new Date(iso)) : '');
+  /* Every reminder he has: the filed ones (loops of kind "reminder") and the ones still waiting in the inbox. `on` is the
+     day it falls on now; a repeating one counts as done only when it was done on or after that day. */
+  function reminders() {
+    const t = todayYMD(); const out = [];
+    loopList().filter(L => L.kind === 'reminder' && L.title && validYMD(L.due) && (L.status === 'open' || L.status === 'done')).forEach(L => {
+      const rep = String(L.repeat || ''); const on = nextOn(L.due, rep, t); const doneDay = L.status === 'done' ? dayOfIso(L.doneAt) || t : '';
+      out.push({ id: L.id, loop: L, title: L.title, on: on, time: L.time || '', repeat: rep, done: !!doneDay && (!rep || doneDay >= on) });
+    });
+    pend('reminder').forEach(x => {
+      const v = addVal(x); const rep = REPEATS.some(r => r[0] === v.repeat) ? v.repeat : ''; const title = String(v.t || '').trim();
+      if (!title || !validYMD(v.due)) return;
+      const on = nextOn(v.due, rep, t);
+      const doneDay = S.inbox.filter(n => n.ref === 'add/done/' + x.id).map(n => n.day || dayOfIso(n.at)).sort().pop() || '';
+      out.push({ id: x.id, pending: true, title: title, on: on, time: String(v.time || ''), repeat: rep, done: !!doneDay && (!rep || doneDay >= on) });
+    });
+    return out.sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0) || timeSort(a.time) - timeSort(b.time) || a.title.localeCompare(b.title));
+  }
+  /* Today's reminders that today's list doesn't already carry: due today, or a one-time one still open from an earlier day. */
+  function todaysReminders(d) {
+    const t = todayYMD(); const listed = {};
+    if (d && d.date === t) (d.today || []).forEach(it => { if (it.loopId) listed[it.loopId] = true; });
+    return reminders().filter(r => !(r.loop && listed[r.loop.id]) && (r.on === t || (r.on < t && !r.repeat && !r.done)));
+  }
+  /* In a sentence a part of the day reads "in the evening"; a clock time reads "3:00 PM". */
+  const partSay = t => (PARTS.some(p => p[0] === t) ? 'in the ' + t : timeText(t));
+  const whenText = (on, time) => { const n = dayDiff(on, todayYMD()); const day = n === 0 ? 'today' : n === 1 ? 'tomorrow' : fShort.format(asDate(on)); return day + (time ? ', ' + partSay(time) : ''); };
+  function nextPassText() { const c = clockNow(); return c < 8 ? 'before 9 this morning' : c < 13 ? 'about 1:15 this afternoon' : 'before 9 tomorrow morning'; }
+  /* Near the top of Today: the day's reminders, with a box to tick. */
+  function remindersBlock(d) {
+    const list = todaysReminders(d); if (!list.length) return '';
+    const t = todayYMD();
+    return '<section class="sec" aria-labelledby="rmH"><h2 class="h" id="rmH">Reminders</h2><ul class="tlist">' + list.map(r => {
+      const when = [r.on < t ? 'From ' + fWeekday.format(asDate(r.on)) : '', timeText(r.time)].filter(Boolean).join(' · ');
+      return '<li class="trow' + (r.done ? ' on' : '') + '"><button class="tick" type="button" data-act="remtick" data-id="' + esc(r.id) + '" aria-pressed="' + (r.done ? 'true' : 'false') + '" aria-label="' + esc((r.done ? 'Done: ' : 'Mark done: ') + r.title) + '"></button>' +
+        '<div class="tmain">' + (when ? '<div class="ttime">' + esc(when) + '</div>' : '') + '<div class="ttitle">' + esc(r.title) + '</div>' +
+        (r.repeat ? '<div class="tnote">' + esc(repeatText(r.repeat)) + (r.done ? '. Back ' + esc(whenText(nextOn(r.on, r.repeat, addDays(r.on, 1)), '')) + '.' : '') + '</div>' : '') + '</div></li>';
+    }).join('') + '</ul></section>';
+  }
+  const chip = (act, id, label, on) => '<button class="chip" type="button" data-act="' + act + '" data-id="' + esc(id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(label) + '</button>';
+  const formEnd = (act, label) => '<div class="row"><button class="btn primary" type="button" data-act="' + act + '">' + label + '</button><button class="btn quiet" type="button" data-act="addopen" data-id="">Cancel</button></div>';
+  function remForm() {
+    const R = S.addR; const t = todayYMD(); const clock = /^\d{1,2}:\d{2}$/.test(R.time) ? R.time : '';
+    return '<div class="card addf">' +
+      '<label>What should it say?<input class="field" id="arTitle" type="text" maxlength="150" placeholder="Call the pharmacy about the refill" autocomplete="off"></label>' +
+      '<div class="seg"><span class="meta">Which day?</span><div class="chips">' + [['Today', t], ['Tomorrow', addDays(t, 1)], ['In a week', addDays(t, 7)]].map(c => chip('arday', c[1], c[0], R.due === c[1])).join('') + '</div>' +
+      '<input class="field" id="arDue" data-r="due" type="date" min="' + t + '" value="' + esc(R.due) + '" aria-label="The day"></div>' +
+      '<div class="seg"><span class="meta">What time? Leave it open for any time that day.</span><div class="chips">' + PARTS.map(p => chip('arpart', p[0], p[1], R.time === p[0])).join('') + '</div>' +
+      '<input class="field" id="arTime" data-r="time" type="time" value="' + esc(clock) + '" aria-label="A time"></div>' +
+      '<div class="seg"><span class="meta">Does it repeat?</span><div class="chips">' + REPEATS.map(p => chip('arrep', p[0] || 'once', p[1], R.repeat === p[0])).join('') + '</div></div>' +
+      formEnd('remsave', 'Set the reminder') +
+      '<p class="meta">On its day it sits at the top of Today, and it waits in Loops until then. The Landing can’t ring at the time itself; your phone’s alarm can.</p></div>';
+  }
+  const ANSWERS = [['yesno', 'Yes / No', ['Yes', 'No']], ['lev', 'Low / OK / Good', ['Low', 'OK', 'Good']], ['amt', 'None / Some / A lot', ['None', 'Some', 'A lot']], ['scale', '1 to 5', ['1', '2', '3', '4', '5']], ['own', 'My own words', null]];
+  function checkForm() {
+    const C = S.addC;
+    return '<div class="card addf">' +
+      '<label>The question<input class="field" id="acLabel" type="text" maxlength="60" placeholder="Took my vitamins?" autocomplete="off"></label>' +
+      '<div class="seg"><span class="meta">The answers you tap</span><div class="chips">' + ANSWERS.map(a => chip('acans', a[0], a[1], C.ans === a[0])).join('') + '</div>' +
+      (C.ans === 'own' ? '<input class="field" id="acOwn" type="text" maxlength="90" placeholder="Two to four, with commas: Skipped, Some, All of it" autocomplete="off" aria-label="Your own answers, with commas between">' : '') + '</div>' +
+      '<div class="seg"><span class="meta">Which days?</span><div class="chips">' + chip('acfreq', 'daily', 'Every day', C.freq === 'daily') + chip('acfreq', 'weekdays', 'Weekdays', C.freq === 'weekdays') + chip('acfreq', 'pick', 'Pick the days', C.freq === 'pick') + '</div>' +
+      (C.freq === 'pick' ? '<div class="chips" aria-label="Days of the week">' + DOW.map((n, i) => chip('acday', String(i), n, C.days.indexOf(i) >= 0)).join('') + '</div>' : '') + '</div>' +
+      formEnd('checksave', 'Add the check-in') +
+      '<p class="meta">It joins Right now, just below, on the days you pick. Each answer is saved with the day, like energy and sleep, and the editions take it into account.</p></div>';
+  }
+  const HINTS = [['daily', 'Every day on my list'], ['weekly', 'On my weekly checklist'], ['track', 'Something to keep track of'], ['ask', 'A question to ask me']];
+  function otherForm() {
+    return '<div class="card addf">' +
+      '<label>What would you like The Landing to do?<textarea class="field" id="aoText" rows="3" maxlength="600" placeholder="Every Sunday night, a short checklist for the week ahead"></textarea></label>' +
+      '<div class="seg"><span class="meta">Roughly what kind of thing? Only if it helps.</span><div class="chips">' + HINTS.map(x => chip('aohint', x[0], x[1], S.addO === x[0])).join('') + '</div></div>' +
+      formEnd('othersave', 'Send it to Claude') +
+      '<p class="meta">The next pass, ' + nextPassText() + ', builds it from what the page already has (a daily item, a weekly one, a list, a question) and tells you where it went. If it would take changing the page itself, it says so plainly instead.</p></div>';
+  }
+  /* What he has added: reminders still to come, his own check-ins, and anything still waiting for the next pass. */
+  function mineBlock() {
+    const t = todayYMD(); const arm = k => S.mArm === k;
+    /* Still to come: every repeating one (at its next day, once today's is done) and each one-time one not yet done. */
+    const rem = reminders().filter(r => r.repeat || !r.done).map(r => (r.repeat && r.done ? Object.assign({}, r, { on: nextOn(r.on, r.repeat, addDays(r.on, 1)) }) : r))
+      .sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0) || timeSort(a.time) - timeSort(b.time));
+    const shown = S.remAll ? rem : rem.slice(0, 4);
+    const stops = {}; pend('stopcheck').forEach(x => { stops[String(x.value || '')] = true; });
+    const mine = cfgList('checkin').filter(x => x && x.id && x.mine && !stops[x.id]).concat(pendChecks().filter(x => !stops[x.id] && !cfgList('checkin').some(c => c && c.id === x.id)));
+    const other = pend('other');
+    const del = (act, id, label, k) => '<button class="link" type="button" data-act="' + act + '" data-id="' + esc(id) + '">' + (arm(k) ? 'Tap again' : label) + '</button>';
+    let h = '';
+    if (rem.length) h += '<div><p class="steps-h">Reminders · ' + rem.length + '</p><div>' + shown.map(r =>
+      '<div class="mrow"><span><span class="mt">' + esc(r.title) + '</span> <span class="meta">' + esc(whenText(r.on, r.time)) + (r.repeat ? ' · ' + esc(repeatText(r.repeat).toLowerCase()) : '') + (r.pending ? ' · being filed' : '') + '</span></span>' +
+      del('mrem', r.id, 'Remove', 'rem:' + r.id) + '</div>').join('') + '</div>' +
+      (rem.length > 4 ? '<div class="row"><button class="link" type="button" data-act="remall">' + (S.remAll ? 'Show the next four' : 'Show all ' + rem.length) + '</button></div>' : '') + '</div>';
+    if (mine.length) h += '<div><p class="steps-h">Your check-ins · ' + mine.length + '</p><div>' + mine.map(c =>
+      '<div class="mrow"><span><span class="mt">' + esc(c.label) + '</span> <span class="meta">' + esc(c.options.map(o => o.t).join(' / ')) + ' · ' + esc(daysText(c.days)) + (c.pending ? ' · being filed' : '') + '</span></span>' +
+      del('mstop', c.pending || c.id, 'Stop asking', 'chk:' + (c.pending || c.id)) + '</div>').join('') + '</div></div>';
+    if (other.length) h += '<div><p class="steps-h">Waiting for the next pass</p><div>' + other.map(x =>
+      '<div class="mrow"><span class="meta">' + esc(String(x.text || '').replace(/^New for The Landing[^:]*:\s*/, '')) + '</span>' + del('mdel', x.id, 'Remove', 'del:' + x.id) + '</div>').join('') + '</div></div>';
+    return h ? '<div class="card mine">' + h + '</div>' : '<p class="meta">Pick one. What you add shows up here, and reaches the next edition ' + nextPassText() + '.</p>';
+  }
+  function addBlock() {
+    const kinds = [['reminder', 'A reminder', 'on a day you pick'], ['check', 'A check-in', 'a one-tap question'], ['habit', 'A habit', 'one at a time'], ['other', 'Something else', 'in your own words']];
+    const habitHere = S.add === 'habit' && !!S.hEdit && S.hEdit.from === 'add';
+    return '<section class="sec" id="addSec" aria-labelledby="ciA"><h2 class="h" id="ciA">Add to The Landing</h2><div class="kinds">' +
+      kinds.map(k => '<button class="kind" type="button" data-act="addopen" data-id="' + k[0] + '" aria-pressed="' + (S.add === k[0] ? 'true' : 'false') + '"><b>' + k[1] + '</b><span>' + k[2] + '</span></button>').join('') + '</div>' +
+      (S.add === 'reminder' ? remForm() : S.add === 'check' ? checkForm() : S.add === 'other' ? otherForm() : habitHere ? habitEditor() : mineBlock()) + '</section>';
   }
 
   /* ---------- the hour ----------
@@ -450,6 +619,8 @@
     opts = opts || {};
     const id = esc(L.id);
     if (L.status === 'done') return '<div class="row"><span class="meta">Landed ' + esc(ago(L.doneAt)) + '</span><button class="link" type="button" data-act="reopen" data-id="' + id + '">Undo</button></div>';
+    if (L.kind === 'reminder' && L.status === 'open') return '<div class="row"><button class="btn small primary" type="button" data-act="done" data-id="' + id + '">Done</button>' +
+      '<button class="btn small quiet" type="button" data-act="drop" data-id="' + id + '">' + (S.dropArm === L.id ? 'Tap again to remove it' : 'Remove the reminder') + '</button></div>';
     if (L.status === 'unsure') return '<div class="row"><button class="btn small primary" type="button" data-act="done" data-id="' + id + '">Done</button><button class="btn small" type="button" data-act="still" data-id="' + id + '">Still open</button><button class="btn small quiet" type="button" data-act="drop" data-id="' + id + '">' + (S.dropArm === L.id ? 'Tap again to let it go' : 'Not mine') + '</button></div>';
     if (L.status === 'waiting') return '<div class="row"><button class="btn small primary" type="button" data-act="done" data-id="' + id + '">It\'s done</button><button class="btn small" type="button" data-act="still" data-id="' + id + '">Back with me</button><button class="btn small quiet" type="button" data-act="drop" data-id="' + id + '">' + (S.dropArm === L.id ? 'Tap again to let it go' : 'Let it go') + '</button></div>';
     return '<div class="row"><button class="btn small primary" type="button" data-act="done" data-id="' + id + '">I did it</button>' +
@@ -585,6 +756,7 @@
     if (!isToday && S.dayIdx === 0) h += '<p class="notice">This is ' + esc(fWeekday.format(asDate(d.date))) + '\'s edition. Today\'s is ready before 9 in the morning.</p>';
     const live0 = S.dayIdx === 0 && !!S.db;
     if (live0 && isToday) h += nowCard(d);
+    if (live0) h += remindersBlock(d);
     if (live0) h += habitCard();
     if (live0) { const one = oneChoice(d, true).o; h += backBlock(true, one && one.loopId); }
     h += '<p class="lede">' + esc(d.nameTheDay || '') + '</p>';
@@ -662,7 +834,7 @@
   }
 
   function renderCaps() {
-    paint($('capList'), S.inbox.filter(x => x.kind === 'capture').sort((a, b) => String(b.at).localeCompare(String(a.at))).map(x =>
+    paint($('capList'), S.inbox.filter(x => x.kind === 'capture' && !ADD_REF.test(String(x.ref || ''))).sort((a, b) => String(b.at).localeCompare(String(a.at))).map(x =>
       '<li><span>' + esc(x.text) + '</span><button type="button" data-act="uncap" data-id="' + esc(x.id) + '">Remove</button></li>').join(''));
   }
 
@@ -670,6 +842,7 @@
     const open = !!S.openLoops[L.id];
     const bits = [];
     if (validYMD(L.due) && L.status !== 'done') { const n = dayDiff(L.due, todayYMD()); bits.push('<span class="due' + (n <= 3 ? ' soon' : '') + '">' + esc(dueText(L.due)) + '</span>'); }
+    if (L.kind === 'reminder') { if (timeText(L.time)) bits.push(esc(timeText(L.time))); if (L.repeat) bits.push(esc(repeatText(L.repeat).toLowerCase())); }
     if (L.minutes) bits.push('about ' + esc(L.minutes) + ' min');
     bits.push(esc(areaOf(L.area).name));
     if (L.source) bits.push(esc(L.source));
@@ -801,6 +974,7 @@
       '<p>Edit and send to Claude is on every task, and Edit is on each line of today\'s list. Type what should change, or what you meant. The next pass rewrites the task to match and tells you what it changed.</p>' +
       '<p>One habit at a time lives under Check in, with its one question near the top of Today. You choose it and tie it to something already in your day; the page asks once a day whether it happened; a day with no answer is only a blank. When it runs by itself you call it built, it joins your daily rhythm, and the next one starts.</p>' +
       '<p>Check in is where the page learns you: a few one-tap questions at a time, each saying why it asks. Your answers change what the next editions pick, when they suggest it and how they word it. What the page has taken from you is listed there too, and you can correct any line.</p>' +
+      '<p>Add to The Landing, at the top of Check in, is where you make new things yourself: a reminder for the day you pick (on its day it sits at the top of Today), a one-tap check-in of your own, a habit to start now or save for later, or anything else in your own words. Each one shows on the page right away, and the next pass files it where it belongs.</p>' +
       '<p>Only you can open this page.</p></div></section>');
   }
 
@@ -838,7 +1012,7 @@
   /* Up to three candidates for tomorrow's one thing: what's due within a week first, then the heaviest. */
   function pickCandidates() {
     const t = todayYMD(); const tom = addDays(t, 1);
-    return openLoops().filter(L => L.kind !== 'habit' && !(validYMD(L.snoozeUntil) && dayDiff(L.snoozeUntil, tom) > 0)).sort((a, b) => {
+    return openLoops().filter(L => L.kind !== 'habit' && L.kind !== 'reminder' && !(validYMD(L.snoozeUntil) && dayDiff(L.snoozeUntil, tom) > 0)).sort((a, b) => {
       const sa = validYMD(a.due) && dayDiff(a.due, t) <= 7 ? 0 : 1, sb = validYMD(b.due) && dayDiff(b.due, t) <= 7 ? 0 : 1;
       if (sa !== sb) return sa - sb;
       if (sa === 0 && a.due !== b.due) return a.due < b.due ? -1 : 1;
@@ -914,7 +1088,9 @@
     const note = stateNotice();
     if (!S.db || (!S.got && !S.gotAsks)) { paint(el, note || '<p class="skeleton">Reaching your notes…</p>'); return; }
     let h = note + '<p class="meta">Everything here is one tap. What you tap shapes tomorrow\'s page, and the ones after it.</p>';
-    h += '<section class="sec" aria-labelledby="ciN"><h2 class="h" id="ciN">Right now</h2>' + checkStrip(false) + '</section>';
+    h += addBlock();
+    const strip = checkStrip(false);
+    h += '<section class="sec" aria-labelledby="ciN"><h2 class="h" id="ciN">Right now</h2>' + (strip || '<p class="soft">Nothing to check in on today.</p>') + '</section>';
     h += habitSection();
     const oa = openAsks(); const shown = S.askAll ? oa : oa.slice(0, 3);
     h += '<section class="sec" aria-labelledby="ciQ"><h2 class="h" id="ciQ">Questions for you' + (oa.length ? ' · ' + oa.length : '') + '</h2>' +
@@ -1007,7 +1183,7 @@
     const H = id ? S.habits[id] : null;
     ['hTitle', 'hAnchor', 'hTiny', 'hAfter'].forEach(k => { const el = $(k); if (el) el.value = ''; });
     S.hEdit = { id: H ? H.id : '', title: H ? String(H.title || '') : '', anchor: H ? cleanAnchor(H.anchor) : '', tiny: H ? cleanTiny(H.tiny) : '', after: H ? trimEnd(H.after) : '', when: H ? String(H.when || '') : '' };
-    S.hArm = null;
+    S.hArm = null; if (S.add === 'habit') S.add = '';
     if (S.view !== 'checkin') go('checkin'); else render();
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const sec = $('habitSec'); if (sec) sec.scrollIntoView({ block: 'start' });
@@ -1051,6 +1227,18 @@
     }
     toast('Noted. Thank you.', () => { undoAsk(); if (undoLoop) undoLoop(); });
   }
+  /* The habit editor's words, read from its fields and tidied; null, with a nudge, when a part is missing. */
+  function habitWords(E) {
+    [['title', 'hTitle'], ['anchor', 'hAnchor'], ['tiny', 'hTiny'], ['after', 'hAfter']].forEach(p => { const el = $(p[1]); if (el) E[p[0]] = el.value; });
+    const tiny = cleanTiny(E.tiny).slice(0, 200), anchor = cleanAnchor(E.anchor).slice(0, 160), after = trimEnd(E.after).slice(0, 120);
+    const title = (trimEnd(E.title) || tiny).slice(0, 120);
+    if (!title) { toast('Say what the habit is first.'); const f = $('hTiny'); if (f) f.focus(); return null; }
+    if (!anchor) { toast('Tie it to something that already happens: “After…”'); const f = $('hAnchor'); if (f) f.focus(); return null; }
+    return { title: title, anchor: anchor, tiny: tiny || title, after: after, when: E.when || '' };
+  }
+  const closeEditor = () => { if (S.hEdit && S.hEdit.from === 'add') S.add = ''; S.hEdit = null; schedule(); };
+  /* A remove or stop link asks for a second tap within five seconds. */
+  function armM(k) { S.mArm = k; schedule(); setTimeout(() => { if (S.mArm === k) { S.mArm = null; schedule(); } }, 5000); }
 
   const ACT = {
     nav(id) { go(id); },
@@ -1149,7 +1337,7 @@
     hsmaller(id) { openHabitEditor(id, 'hTiny'); },
     hmove(id) { openHabitEditor(id, 'hAnchor'); },
     hedit(id) { openHabitEditor(id, id ? '' : 'hTitle'); },
-    hcancel() { S.hEdit = null; schedule(); },
+    hcancel() { closeEditor(); },
     hwhen(v) { if (S.hEdit) { S.hEdit.when = S.hEdit.when === v ? '' : v; schedule(); } },
     hanchor(text, b) {
       if (!S.hEdit || !text) return;
@@ -1159,13 +1347,8 @@
     },
     hsave() {
       const E = S.hEdit; if (!E || !S.db) return;
-      [['title', 'hTitle'], ['anchor', 'hAnchor'], ['tiny', 'hTiny'], ['after', 'hAfter']].forEach(p => { const el = $(p[1]); if (el) E[p[0]] = el.value; });
-      const tiny = cleanTiny(E.tiny).slice(0, 200), anchor = cleanAnchor(E.anchor).slice(0, 160), after = trimEnd(E.after).slice(0, 120);
-      const title = (trimEnd(E.title) || tiny).slice(0, 120);
-      if (!title) { toast('Say what the habit is first.'); const f = $('hTiny'); if (f) f.focus(); return; }
-      if (!anchor) { toast('Tie it to something that already happens: “After…”'); const f = $('hAnchor'); if (f) f.focus(); return; }
-      const t = todayYMD(); const H = E.id ? S.habits[E.id] : null;
-      const words = { title: title, anchor: anchor, tiny: tiny || title, after: after, when: E.when || '' };
+      const words = habitWords(E); if (!words) return;
+      const t = todayYMD(); const H = E.id ? S.habits[E.id] : null; const title = words.title;
       if (H && H.status === 'building') saveHabit(H.id, Object.assign(words, { adjustOn: t }), 'Saved.');
       else {
         habitList().filter(x => x.status === 'building').forEach(x => saveHabit(x.id, { status: 'paused', pausedOn: t }));
@@ -1177,8 +1360,124 @@
           wq('habits/' + id, () => S.db.doc('habits/' + id).set(doc)).then(() => toast('Started. The page asks once a day.')).catch(e => { delete S.habits[id]; schedule(); saveFail(e); });
         }
       }
-      S.hEdit = null; schedule();
+      closeEditor();
     },
+    /* A new habit kept for later: paused, never started, so it waits its turn with the run's ideas. */
+    hlater() {
+      const E = S.hEdit; if (!E || !S.db) return;
+      const words = habitWords(E); if (!words) return;
+      const t = todayYMD(); const H = E.id ? S.habits[E.id] : null;
+      if (H) saveHabit(H.id, words, 'Saved for later.');
+      else {
+        const id = (words.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'habit') + '-' + Math.random().toString(36).slice(2, 6);
+        const doc = Object.assign({ area: '', why: '', status: 'paused', pausedOn: t, days: {}, updatedAt: new Date().toISOString(), by: 'page' }, words);
+        S.habits[id] = Object.assign({ id: id }, doc);
+        wq('habits/' + id, () => S.db.doc('habits/' + id).set(doc)).then(() => toast('Saved for later. It waits under One habit at a time.')).catch(e => { delete S.habits[id]; schedule(); saveFail(e); });
+      }
+      closeEditor();
+    },
+    /* ----- Add to The Landing ----- */
+    addopen(kind) {
+      if (S.hEdit && S.hEdit.from === 'add') S.hEdit = null;
+      if (!kind || S.add === kind) { S.add = ''; schedule(); return; }
+      S.add = kind; S.mArm = null;
+      if (kind === 'reminder') S.addR = { due: todayYMD(), time: '', repeat: '' };
+      if (kind === 'check') S.addC = { ans: 'yesno', freq: 'daily', days: [] };
+      if (kind === 'other') S.addO = '';
+      if (kind === 'habit') {
+        ['hTitle', 'hAnchor', 'hTiny', 'hAfter'].forEach(k => { const el = $(k); if (el) el.value = ''; });
+        S.hEdit = { id: '', title: '', anchor: '', tiny: '', after: '', when: '', from: 'add' }; S.hArm = null;
+      }
+      schedule(); focusField({ reminder: 'arTitle', check: 'acLabel', habit: 'hTitle', other: 'aoText' }[kind]);
+    },
+    addgo(kind) {
+      go('checkin'); if (kind) ACT.addopen(kind);
+      requestAnimationFrame(() => requestAnimationFrame(() => { const el = $('addSec'); if (el) el.scrollIntoView({ block: 'start' }); }));
+    },
+    arday(d) { if (!validYMD(d)) return; S.addR.due = d; const i = $('arDue'); if (i) i.value = d; schedule(); },
+    arpart(p) { S.addR.time = S.addR.time === p ? '' : p; const i = $('arTime'); if (i) i.value = ''; schedule(); },
+    arrep(r) { S.addR.repeat = r === 'once' ? '' : r; schedule(); },
+    remsave() {
+      if (!S.db) return;
+      const ti = $('arTitle'); const title = ti ? ti.value.trim().replace(/\s+/g, ' ').slice(0, 150) : '';
+      if (!title) { toast('Say what the reminder is first.'); if (ti) ti.focus(); return; }
+      const R = S.addR; const di = $('arDue'); const due = di && validYMD(di.value) ? di.value : R.due;
+      if (!validYMD(due)) { toast('Pick a day for it.'); return; }
+      if (due < todayYMD()) { toast('That day has passed. Pick today or later.'); return; }
+      const tm = $('arTime'); const time = tm && /^\d{2}:\d{2}$/.test(tm.value) ? tm.value : (PARTS.some(p => p[0] === R.time) ? R.time : '');
+      const repeat = REPEATS.some(r => r[0] === R.repeat) ? R.repeat : '';
+      const said = whenText(due, time) + (repeat ? ', ' + repeatText(repeat).toLowerCase() : '');
+      addInbox({ kind: 'capture', text: 'Reminder: ' + title + ' (' + fShort.format(asDate(due)) + (time ? ', ' + partSay(time) : '') + (repeat ? ', ' + repeatText(repeat).toLowerCase() : '') + ')', ref: 'add/reminder', value: JSON.stringify({ t: title, due: due, time: time, repeat: repeat }) })
+        .then(() => { if (ti) ti.value = ''; S.add = ''; schedule(); toast('Set for ' + said + '.'); }).catch(saveFail);
+    },
+    acans(v) { if (!ANSWERS.some(a => a[0] === v)) return; S.addC.ans = v; schedule(); if (v === 'own') focusField('acOwn'); },
+    acfreq(v) { S.addC.freq = v; if (v === 'pick' && !S.addC.days.length) S.addC.days = [dowOf(todayYMD())]; schedule(); },
+    acday(v) { const n = Number(v); if (!(n >= 0 && n <= 6)) return; const d = S.addC.days; const i = d.indexOf(n); if (i >= 0) d.splice(i, 1); else d.push(n); schedule(); },
+    checksave() {
+      if (!S.db) return;
+      const li = $('acLabel'); const label = li ? li.value.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+      if (!label) { toast('Write the question first.'); if (li) li.focus(); return; }
+      const C = S.addC; let words;
+      if (C.ans === 'own') {
+        const o = $('acOwn'); words = String(o ? o.value : '').split(',').map(s => s.trim().replace(/\s+/g, ' ').slice(0, 20)).filter(Boolean).slice(0, 4);
+        if (words.length < 2) { toast('Give two to four answers, with commas between.'); if (o) o.focus(); return; }
+      } else words = (ANSWERS.find(a => a[0] === C.ans) || ANSWERS[0])[2];
+      const used = {};
+      const options = words.map((w, i) => { let v = w.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16) || String(i + 1); if (used[v]) v += '-' + (i + 1); used[v] = true; return { v: v, t: w }; });
+      const days = C.freq === 'weekdays' ? [1, 2, 3, 4, 5] : C.freq === 'pick' ? C.days.slice().sort() : [];
+      if (C.freq === 'pick' && !days.length) { toast('Pick at least one day.'); return; }
+      const id = 'c-' + (label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'check') + '-' + Math.random().toString(36).slice(2, 6);
+      let def = { id: id, label: label, options: options, days: days };
+      while (JSON.stringify(def).length > 400 && def.label.length > 20) def = Object.assign({}, def, { label: def.label.slice(0, -10) });
+      addInbox({ kind: 'capture', text: 'New check-in: ' + label + ' (' + words.join(' / ') + '; ' + daysText(days) + ')', ref: 'add/check', value: JSON.stringify(def) })
+        .then(() => { if (li) li.value = ''; S.add = ''; schedule(); toast(onToday(def) ? 'Added. It’s in Right now, just below.' : 'Added. It shows on ' + daysText(days) + '.'); }).catch(saveFail);
+    },
+    aohint(v) { S.addO = S.addO === v ? '' : v; schedule(); },
+    othersave() {
+      if (!S.db) return;
+      const ta = $('aoText'); const words = ta ? ta.value.trim().slice(0, 600) : '';
+      if (!words) { toast('Say what you’d like first.'); if (ta) ta.focus(); return; }
+      const hint = HINTS.find(x => x[0] === S.addO);
+      addInbox({ kind: 'capture', text: 'New for The Landing' + (hint ? ' (' + hint[1].toLowerCase() + ')' : '') + ': ' + words, ref: 'add/other', value: hint ? hint[0] : '' })
+        .then(() => { if (ta) ta.value = ''; S.add = ''; S.addO = ''; schedule(); toast('Sent. The next pass builds it, ' + nextPassText() + '.'); }).catch(saveFail);
+    },
+    /* The box beside a reminder on Today. A filed one is a loop; one still waiting gets an "I finished" note tied to it. */
+    remtick(id) {
+      if (!S.db) return;
+      const L = S.loops[id];
+      if (L && L.kind === 'reminder') {
+        const r = reminders().find(x => x.id === id);
+        if (r && r.done) setLoop(id, { status: 'open', doneAt: '' }, 'Back on.');
+        else setLoop(id, { status: 'done', doneAt: new Date().toISOString(), doneVia: 'page' }, 'Done.', true);
+        return;
+      }
+      const x = S.inbox.find(n => n.id === id && n.ref === 'add/reminder'); if (!x) return;
+      const marks = S.inbox.filter(n => n.ref === 'add/done/' + id);
+      if (marks.length) { marks.forEach(n => { S.db.doc('inbox/' + n.id).delete().catch(saveFail); }); return; }
+      addInbox({ kind: 'capture', text: 'I finished: ' + String(addVal(x).t || '').slice(0, 200) + ' (a reminder)', ref: 'add/done/' + id }).then(() => toast('Done.')).catch(saveFail);
+    },
+    mrem(id) {
+      if (!S.db) return;
+      if (S.mArm !== 'rem:' + id) { armM('rem:' + id); return; }
+      S.mArm = null;
+      if (S.loops[id]) { setLoop(id, { status: 'dropped', droppedAt: new Date().toISOString() }, 'Reminder removed.', true); return; }
+      const docs = S.inbox.filter(n => n.id === id || n.ref === 'add/done/' + id);
+      Promise.all(docs.map(n => S.db.doc('inbox/' + n.id).delete())).then(() => toast('Reminder removed.')).catch(saveFail);
+    },
+    mstop(id) {
+      if (!S.db) return;
+      if (S.mArm !== 'chk:' + id) { armM('chk:' + id); return; }
+      S.mArm = null;
+      if (S.inbox.some(n => n.id === id && n.ref === 'add/check')) { S.db.doc('inbox/' + id).delete().then(() => toast('Removed.')).catch(saveFail); return; }
+      const c = cfgList('checkin').find(x => x && x.id === id); if (!c) return;
+      addInbox({ kind: 'capture', text: 'Stop asking: ' + String(c.label || id), ref: 'add/stopcheck', value: id }).then(() => toast('It won’t be asked again.')).catch(saveFail);
+    },
+    mdel(id) {
+      if (!S.db) return;
+      if (S.mArm !== 'del:' + id) { armM('del:' + id); return; }
+      S.mArm = null; S.db.doc('inbox/' + id).delete().then(() => toast('Removed.')).catch(saveFail);
+    },
+    remall() { S.remAll = !S.remAll; schedule(); },
     hstart(id) {
       const H = S.habits[id]; if (!H || !S.db) return; const B = building(); const t = todayYMD();
       if (B && B.id !== id && S.hArm !== 'start:' + id) { S.hArm = 'start:' + id; schedule(); setTimeout(() => { if (S.hArm === 'start:' + id) { S.hArm = null; schedule(); } }, 6000); return; }
@@ -1205,7 +1504,7 @@
     unpass(id) { const L = S.loops[id]; if (!L) return; setLoop(id, { snoozeUntil: '', passes: Math.max(0, (Number(L.passes) || 1) - 1), passedOn: '' }); },
     drop(id) {
       if (S.dropArm !== id) { S.dropArm = id; schedule(); setTimeout(() => { if (S.dropArm === id) { S.dropArm = null; schedule(); } }, 5000); return; }
-      S.dropArm = null; setLoop(id, { status: 'dropped', droppedAt: new Date().toISOString() }, 'Let go.', true);
+      S.dropArm = null; setLoop(id, { status: 'dropped', droppedAt: new Date().toISOString() }, S.loops[id] && S.loops[id].kind === 'reminder' ? 'Reminder removed.' : 'Let go.', true);
     },
     reopen(id) { setLoop(id, { status: 'open', doneAt: '', snoozeUntil: '' }, 'Back on the list.'); },
     block(id, b) {
@@ -1361,11 +1660,14 @@
     const lb = ev.target.closest('.linkbox'); if (lb) { const go = lb.querySelector('button[data-act]'); if (go) { ev.preventDefault(); go.click(); } return; }
     const he = ev.target.closest('.hedit'); if (he) { const go = he.querySelector('button[data-act="hsave"]'); if (go) { ev.preventDefault(); go.click(); } return; }
     const scope = ev.target.closest('.ask, .know, .add') || ev.target.closest('section'); if (!scope) return;
-    const btn = scope.querySelector('button[data-act="anstext"], button[data-act="ansmulti"], button[data-act="fixsave"], button[data-act="fbsave"], button[data-act="addloop"], button[data-act="addreading"]');
+    const btn = scope.querySelector('button[data-act="anstext"], button[data-act="ansmulti"], button[data-act="fixsave"], button[data-act="fbsave"], button[data-act="addloop"], button[data-act="addreading"], button[data-act="remsave"], button[data-act="checksave"]');
     if (btn) { ev.preventDefault(); btn.click(); }
   });
   /* The habit editor keeps what is typed in S.hEdit, so a repaint never loses or resurrects a word. */
   document.addEventListener('input', ev => { const k = ev.target && ev.target.dataset && ev.target.dataset.h; if (k && S.hEdit) S.hEdit[k] = ev.target.value; });
+  /* The reminder form's day and time boxes keep the chips beside them in step. */
+  const onWhen = ev => { const r = ev.target && ev.target.dataset && ev.target.dataset.r; if (r && S.addR && S.addR[r] !== ev.target.value) { S.addR[r] = ev.target.value; schedule(); } };
+  document.addEventListener('input', onWhen); document.addEventListener('change', onWhen);
   window.addEventListener('hashchange', () => { const v = location.hash.replace('#', ''); if (v && v !== S.view && isView(v)) { S.view = v; render(); } });
 
   /* ---------- Claude extras: help starting, reading aloud, speaking a note ---------- */
@@ -1397,6 +1699,8 @@
     const one = d.oneThing && d.oneThing.title ? oneChoice(d, S.dayIdx === 0).o : null;
     if (one) parts.push('The one thing: ' + one.title + '. ' + (one.why || '') + ' First two minutes: ' + (one.firstStep || ''));
     const B = S.dayIdx === 0 ? building() : null; if (B) parts.push('Your one habit: ' + planText(B));
+    const rm = S.dayIdx === 0 ? todaysReminders(d).filter(r => !r.done) : [];
+    if (rm.length) parts.push('Reminders: ' + rm.map(r => (timeText(r.time) ? timeText(r.time) + ', ' : '') + r.title).join('. ') + '.');
     (d.today || []).forEach(it => parts.push((it.time ? it.time + ': ' : '') + it.title + '. ' + (it.note || '')));
     const text = parts.filter(Boolean).join(' ').slice(0, 1950);
     S.tts.speak(text).catch(e => { if (e && e.code === 'not_granted') { S.tts = null; schedule(); } });
