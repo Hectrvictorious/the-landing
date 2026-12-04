@@ -8,7 +8,7 @@ site but never committed, so the repository holds no record of past messages.
 
 This script never sees the key. It only checks each envelope's shape and key fingerprint.
 
-Usage: merge_sync.py site/data/sync.json     (env SYNC_TOPIC, SYNC_FP, SITE_URL; RELAY_URL for tests)
+Usage: merge_sync.py site/data/sync.json     (env SYNC_TOPIC, SYNC_FP, SITE_URL, EDITION_FILE; RELAY_URL for tests)
 Exit 3 means the live copy could not be read; the workflow then leaves the site as it is."""
 import json, os, re, subprocess, sys, time
 
@@ -81,6 +81,19 @@ else:
         keep = {k: e[k] for k in ('v', 'fp', 'id', 'k', 'ts', 'g', 'i', 'n', 'iv', 'ct')}
         keep['rt'] = int(m.get('time') or time.time())
         events.append(keep); have.add(e['id']); added += 1
+
+# 2b. Add the newest sealed edition the agent put on the repository's "editions" branch (the workflow fetches it to
+#     EDITION_FILE). This is the main way editions arrive now; the relay is the fallback.
+ed = os.environ.get('EDITION_FILE', '').strip()
+if ed and os.path.exists(ed):
+    try:
+        for e in json.load(open(ed)).get('events', []):
+            if not valid(e) or e['id'] in have: continue
+            keep = {k: e[k] for k in ('v', 'fp', 'id', 'k', 'ts', 'g', 'i', 'n', 'iv', 'ct')}
+            keep['rt'] = int(time.time())
+            events.append(keep); have.add(e['id']); added += 1
+    except Exception as err:
+        print('edition file unreadable:', err, file=sys.stderr)
 
 # 3. Trim: the newest complete editions, editions still arriving, and recent taps.
 now = time.time()

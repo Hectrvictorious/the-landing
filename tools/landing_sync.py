@@ -6,7 +6,9 @@ The page's notes live in a private database. The phone app can't reach it, so ea
   collect   reads the sealed taps waiting on the relay and in the site's sealed copy, opens them with the key,
             checks each one against a short list of things a tap is allowed to change, and applies them to an
             export of the database. It writes the documents that changed, for the agent to save back.
-  publish   takes a fresh export, packs it into one edition, seals it and posts it to the relay.
+  publish   takes a fresh export, packs it into one edition and seals it. It puts the sealed edition on GitHub (the
+            repository's "editions" branch, then asks the site to publish it), the way the ferry app works, and
+            falls back to the relay only if GitHub can't be reached. --via relay|both changes that.
 
 The key never leaves the agent's sandbox, the private database and the owner's devices.
 
@@ -24,6 +26,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 RELAY = 'https://ntfy.sh/'
 SITE = 'https://hectrvictorious.github.io/the-landing/'
+REPO = 'Hectrvictorious/the-landing'
 CHUNK = 2700
 UA = 'the-landing agent (personal use)'
 YMD = re.compile(r'^\d{4}-\d{2}-\d{2}$')
@@ -438,18 +441,63 @@ def cmd_publish(a):
     packed = gzip.compress(json.dumps(base, ensure_ascii=False, separators=(',', ':')).encode(), 9)
     envs = seal_group(key, 's', packed, sid, int(now.timestamp() * 1000))
     os.makedirs(a.out, exist_ok=True)
-    left, code, rounds = post_all(f'{a.relay}{key.topic}', envs)
-    if left:
-        why = ('the relay turned every connection away: its daily limit for shared addresses was used up' if code == 429
-               else 'the relay could not be reached' if code == 0 else f'the relay answered {code}')
-        summary = {'ok': False, 'sent': len(envs) - len(left), 'of': len(envs), 'connections': rounds, 'why': why}
-        json.dump(summary, open(os.path.join(a.out, 'published.json'), 'w'))
-        print(json.dumps(summary)); sys.exit(2)
-    summary = {'ok': True, 'edition': sid, 'asOf': base['asOf'], 'documents': len(keep), 'bytes': len(packed), 'parts': len(envs), 'connections': rounds}
+    with open(os.path.join(a.out, 'edition.json'), 'w') as fh:
+        json.dump({'v': 1, 'note': 'One sealed edition of The Landing. Only the owner’s devices can read it.', 'events': envs}, fh, separators=(',', ':'))
+    summary = {'edition': sid, 'asOf': base['asOf'], 'documents': len(keep), 'bytes': len(packed), 'parts': len(envs)}
     if not_saved: summary['syncNotSaved'] = not_saved      # meta/sync in the page is missing this many of the taps collected this run
+    # First way: GitHub, the way the ferry app works. The sealed edition goes onto the repository's "editions" branch
+    # (one commit, replaced each time, so no history builds up) and the site's workflow is asked to publish it.
+    # The phone already reads the site's sealed copy, so it shows the edition about a minute later.
+    gh = push_github(a.repo, os.path.join(a.out, 'edition.json'), sid) if a.via in ('github', 'both') else {'ok': False, 'why': 'not tried'}
+    summary['github'] = gh
+    # Second way, only when the first one failed (or when asked): the relay, as before.
+    if a.via == 'relay' or (a.via == 'both') or not gh['ok']:
+        left, code, rounds = post_all(f'{a.relay}{key.topic}', envs)
+        summary['relay'] = ({'ok': True, 'connections': rounds} if not left else
+                            {'ok': False, 'sent': len(envs) - len(left), 'of': len(envs), 'connections': rounds,
+                             'why': ('the relay turned every connection away: its daily limit for shared addresses was used up' if code == 429
+                                     else 'the relay could not be reached' if code == 0 else f'the relay answered {code}')})
+    summary['ok'] = bool(gh['ok'] or summary.get('relay', {}).get('ok'))
+    summary['via'] = 'github' if gh['ok'] else ('relay' if summary['ok'] else 'nothing')
     json.dump(summary, open(os.path.join(a.out, 'published.json'), 'w'))
     print(json.dumps(summary))
+    if not summary['ok']: sys.exit(2)
 
+
+def run(cmd, cwd=None, timeout=120):
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except Exception as err:
+        return 1, str(err)
+
+
+def push_github(repo, edition_file, sid):
+    """Put the sealed edition on the repository's "editions" branch and start the site's workflow.
+    Needs git, and gh signed in with push access to the repository (an agent attaches the repository first).
+    Returns {'ok': bool, 'why'?: plain words, 'published'?: bool}."""
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo or ''): return {'ok': False, 'why': 'no repository given'}
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, 'edition.json'), 'w') as fh: fh.write(open(edition_file).read())
+        with open(os.path.join(tmp, 'README.md'), 'w') as fh:
+            fh.write('# Sealed edition\n\nThe newest edition of The Landing, sealed (AES-GCM). Only the owner\u2019s devices can read it.\n'
+                     'This branch is replaced on every run and keeps no history. The site\u2019s workflow copies it into data/sync.json.\n')
+        git = ['git', '-c', 'user.name=The Landing', '-c', 'user.email=the-landing@users.noreply.github.com', '-c', 'init.defaultBranch=editions']
+        for cmd in (git + ['init', '-q'], git + ['add', 'edition.json', 'README.md'], git + ['commit', '-q', '-m', f'Sealed edition {sid}']):
+            code, out = run(cmd, cwd=tmp)
+            if code: return {'ok': False, 'why': 'git could not prepare the edition: ' + out[-160:]}
+        url = f'https://github.com/{repo}.git'
+        for attempt in range(4):
+            code, out = run(git + ['push', '-q', '-f', url, 'HEAD:refs/heads/editions'], cwd=tmp)
+            if not code: break
+            time.sleep(4 * (attempt + 1))
+        if code: return {'ok': False, 'why': 'GitHub refused the edition: ' + out[-160:]}
+    # The push is in. Now ask the site's workflow to publish it (a scheduled run would also pick it up, later).
+    for attempt in range(3):
+        code, out = run(['gh', 'api', '-X', 'POST', f'repos/{repo}/actions/workflows/site.yml/dispatches', '-f', 'ref=main'])
+        if not code: return {'ok': True, 'published': True}
+        time.sleep(5)
+    return {'ok': True, 'published': False, 'why': 'the edition is on GitHub, but the site could not be asked to publish it now: ' + out[-120:]}
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -458,6 +506,7 @@ if __name__ == '__main__':
         sp = sub.add_parser(name); sp.set_defaults(fn=fn)
         sp.add_argument('--export', required=True); sp.add_argument('--key-file', required=True); sp.add_argument('--out', required=(name != 'check'))
         sp.add_argument('--relay', default=RELAY); sp.add_argument('--site', default=SITE)
+        sp.add_argument('--repo', default=REPO); sp.add_argument('--via', choices=('github', 'relay', 'both'), default='github')
     a = ap.parse_args()
     a.relay = a.relay.rstrip('/') + '/'; a.site = a.site.rstrip('/') + '/'
     a.fn(a)

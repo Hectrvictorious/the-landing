@@ -9,8 +9,11 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
 
 - The page itself is written once and runs in two places: inside Claude, where it reads a private database, and
   here as an app, where `site/app.js` gives it the same kind of database kept on the device.
-- Each morning an agent writes the day's edition into the private database, then seals a copy and posts it to a
-  public relay (ntfy.sh). The app picks it up the next time it is opened.
+- Each morning an agent writes the day's edition into the private database, then seals a copy and puts it on this
+  repository's `editions` branch (one commit, replaced every time, so no history builds up) and starts the site's
+  workflow, which adds it to the site's sealed copy. The app picks it up the next time it is opened, about a minute
+  later. This is how the ferry app stays reliable: its data travels with its own site, not through a relay's limits.
+  If GitHub can't be reached, the agent falls back to posting the edition to the relay (ntfy.sh) as before.
 - Every tap in the app is saved on the device first, then sent back through the relay, sealed. The next morning the
   agent opens those, checks each one against a short list of things a tap may change, and applies them.
 - "Sealed" means AES-GCM with a 256-bit key. The key exists only on the owner's devices and in his private Claude
@@ -20,8 +23,9 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
   the recent taps in `data/sync.json`. That file is published with the site but never committed, so there is no
   history of it here.
 - The relay allows each internet address a set number of messages a day. An agent's sandbox shares its addresses
-  with many others, and some are already over that limit, so `landing_sync.py` posts an edition over a fresh
-  connection until one is accepted. The app does the same in its own way: a refused tap waits on the device and
+  with many others, and by December 2026 they were over that limit most mornings, which is why editions now go
+  through GitHub. When the relay fallback is used, `landing_sync.py` posts over a fresh connection until one is
+  accepted. The app does the same in its own way: a refused tap waits on the device and
   goes out again by itself.
 
 ## What's in here
@@ -29,7 +33,8 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
 - `site/` — the app. `index.html` and `page.js` are the page (built, see below). `app.js` is the device database,
   the sealing and the relay. `sw.js`, `manifest.json` and the icons make it installable and let it open offline.
 - `tools/build_app.py` — rebuilds `site/index.html` and `site/page.js` from the page's source and stamps a new build.
-- `tools/landing_sync.py` — the agent's side: `collect` brings the phone's taps in, `publish` sends an edition out.
+- `tools/landing_sync.py` — the agent's side: `collect` brings the phone's taps in, `publish` sends an edition out
+  (to the `editions` branch, or the relay as a fallback).
 - `tools/merge_sync.py` — the workflow's side: refreshes the sealed copy. It never sees the key.
 - `.github/workflows/site.yml` — publishes the site on every push, and every half hour refreshes the sealed copy.
 
