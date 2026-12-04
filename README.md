@@ -14,6 +14,9 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
   workflow, which adds it to the site's sealed copy. The app picks it up the next time it is opened, about a minute
   later. This is how the ferry app stays reliable: its data travels with its own site, not through a relay's limits.
   If GitHub can't be reached, the agent falls back to posting the edition to the relay (ntfy.sh) as before.
+  The agent pushes with a GitHub key limited to this repository (Contents and Actions, read and write). The key is
+  kept in the private page's `meta/github` document, never in this repository, and the tool never prints it. When it
+  expires, make a new one the same way and replace it there.
 - Every tap in the app is saved on the device first, then sent back through the relay, sealed. The next morning the
   agent opens those, checks each one against a short list of things a tap may change, and applies them.
 - "Sealed" means AES-GCM with a 256-bit key. The key exists only on the owner's devices and in his private Claude

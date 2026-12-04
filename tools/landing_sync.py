@@ -32,7 +32,7 @@ UA = 'the-landing agent (personal use)'
 YMD = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 B64 = re.compile(r'^[A-Za-z0-9_-]+$')
 COLLECTIONS = ['areas', 'stars', 'loops', 'days', 'feeds', 'inbox', 'asks', 'learned', 'checkins', 'readings', 'weeks', 'habits', 'meta']
-NEVER_PUBLISH = {'meta/app', 'meta/sync'}
+NEVER_PUBLISH = {'meta/app', 'meta/sync', 'meta/github'}
 DAY = 86400
 HOLD_DAYS = 3        # a tap whose document is missing from the export waits this long before it is given up on
 MAX_OP_DAYS = 15     # the app forgets its own taps after 14 days; anything older is not applied
@@ -448,7 +448,7 @@ def cmd_publish(a):
     # First way: GitHub, the way the ferry app works. The sealed edition goes onto the repository's "editions" branch
     # (one commit, replaced each time, so no history builds up) and the site's workflow is asked to publish it.
     # The phone already reads the site's sealed copy, so it shows the edition about a minute later.
-    gh = push_github(a.repo, os.path.join(a.out, 'edition.json'), sid) if a.via in ('github', 'both') else {'ok': False, 'why': 'not tried'}
+    gh = push_github(a.repo, os.path.join(a.out, 'edition.json'), sid, github_token(docs)) if a.via in ('github', 'both') else {'ok': False, 'why': 'not tried'}
     summary['github'] = gh
     # Second way, only when the first one failed (or when asked): the relay, as before.
     if a.via == 'relay' or (a.via == 'both') or not gh['ok']:
@@ -464,19 +464,33 @@ def cmd_publish(a):
     if not summary['ok']: sys.exit(2)
 
 
-def run(cmd, cwd=None, timeout=120):
+def run(cmd, cwd=None, timeout=120, env=None):
     try:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
         return r.returncode, (r.stdout + r.stderr).strip()
     except Exception as err:
         return 1, str(err)
 
 
-def push_github(repo, edition_file, sid):
+def github_token(docs):
+    """The GitHub key for this one repository, kept in the private page's meta/github document ({token}).
+    Like the sealing key, it is never printed, logged or published."""
+    t = str(docs.get('meta/github', {}).get('data', {}).get('token', '') or '').strip()
+    return t if re.fullmatch(r'(github_pat_|ghp_|gho_|ghs_)[A-Za-z0-9_]{20,255}', t) else ''
+
+
+def push_github(repo, edition_file, sid, token=''):
     """Put the sealed edition on the repository's "editions" branch and start the site's workflow.
-    Needs git, and gh signed in with push access to the repository (an agent attaches the repository first).
-    Returns {'ok': bool, 'why'?: plain words, 'published'?: bool}."""
+    With a token (meta/github) it needs only git and curl. Without one it relies on git and gh already having access
+    (an agent session with the repository attached).
+    Returns {'ok': bool, 'why'?: plain words, 'published'?: bool, 'auth': 'key' or 'session'}."""
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo or ''): return {'ok': False, 'why': 'no repository given'}
+    auth = 'key' if token else 'session'
+    clean = lambda text: (text.replace(token, '[key]') if token else text)
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
+    if token:
+        basic = base64.b64encode(('x-access-token:' + token).encode()).decode()
+        env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0='AUTHORIZATION: basic ' + basic)
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, 'edition.json'), 'w') as fh: fh.write(open(edition_file).read())
         with open(os.path.join(tmp, 'README.md'), 'w') as fh:
@@ -485,19 +499,31 @@ def push_github(repo, edition_file, sid):
         git = ['git', '-c', 'user.name=The Landing', '-c', 'user.email=the-landing@users.noreply.github.com', '-c', 'init.defaultBranch=editions']
         for cmd in (git + ['init', '-q'], git + ['add', 'edition.json', 'README.md'], git + ['commit', '-q', '-m', f'Sealed edition {sid}']):
             code, out = run(cmd, cwd=tmp)
-            if code: return {'ok': False, 'why': 'git could not prepare the edition: ' + out[-160:]}
+            if code: return {'ok': False, 'auth': auth, 'why': 'git could not prepare the edition: ' + clean(out)[-160:]}
         url = f'https://github.com/{repo}.git'
         for attempt in range(4):
-            code, out = run(git + ['push', '-q', '-f', url, 'HEAD:refs/heads/editions'], cwd=tmp)
+            code, out = run(git + ['push', '-q', '-f', url, 'HEAD:refs/heads/editions'], cwd=tmp, env=env)
             if not code: break
             time.sleep(4 * (attempt + 1))
-        if code: return {'ok': False, 'why': 'GitHub refused the edition: ' + out[-160:]}
-    # The push is in. Now ask the site's workflow to publish it (a scheduled run would also pick it up, later).
-    for attempt in range(3):
-        code, out = run(['gh', 'api', '-X', 'POST', f'repos/{repo}/actions/workflows/site.yml/dispatches', '-f', 'ref=main'])
-        if not code: return {'ok': True, 'published': True}
-        time.sleep(5)
-    return {'ok': True, 'published': False, 'why': 'the edition is on GitHub, but the site could not be asked to publish it now: ' + out[-120:]}
+        if code:
+            why = ('no GitHub key in meta/github, and this session has no GitHub access of its own' if not token
+                   else 'GitHub turned the key away (it may have expired)' if re.search(r'40[13]|denied|Authentication', out)
+                   else 'GitHub refused the edition')
+            return {'ok': False, 'auth': auth, 'why': why + ': ' + clean(out)[-160:]}
+        # The push is in. Now ask the site's workflow to publish it (a scheduled run would also pick it up, later).
+        api = f'https://api.github.com/repos/{repo}/actions/workflows/site.yml/dispatches'
+        if token:
+            hdr = os.path.join(tmp, 'h')
+            with open(hdr, 'w') as fh: fh.write(f'Authorization: Bearer {token}\nAccept: application/vnd.github+json\nContent-Type: application/json\n')
+            cmd = ['curl', '-sS', '-m', '30', '-o', os.devnull, '-w', '%{http_code}', '-X', 'POST', '-H', '@' + hdr, '-d', '{"ref":"main"}', api]
+        else:
+            cmd = ['gh', 'api', '-X', 'POST', f'repos/{repo}/actions/workflows/site.yml/dispatches', '-f', 'ref=main']
+        for attempt in range(3):
+            code, out = run(cmd)
+            if not code and (not token or out.strip() == '204'): return {'ok': True, 'auth': auth, 'published': True}
+            time.sleep(5)
+    return {'ok': True, 'auth': auth, 'published': False, 'why': 'the edition is on GitHub, but the site could not be asked to publish it now: ' + clean(out)[-120:]}
+
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
