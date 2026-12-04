@@ -5,7 +5,7 @@ on:
     branches: [main]
   schedule:
     - cron: '11,41 * * * *'   # every half hour, off the busy :00/:30 marks: refresh the sealed copy of the app's messages
-  workflow_dispatch:
+  workflow_dispatch:          # the agent starts this right after it puts a new sealed edition on the editions branch
 
 permissions:
   contents: read    # nothing is ever committed back: the sealed copy lives only in the published site
@@ -26,9 +26,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - name: Fetch the newest sealed edition from the editions branch
+        run: |
+          git fetch -q --depth 1 origin editions && git show FETCH_HEAD:edition.json > "$RUNNER_TEMP/edition.json" && echo "edition fetched" || echo "no editions branch yet"
       - name: Refresh the sealed copy (this step never sees the key)
         id: merge
         env:
+          EDITION_FILE: ${{ runner.temp }}/edition.json
           SYNC_TOPIC: tl12f4f47c0d350bcd72af38
           SYNC_FP: e8deefc0
           SITE_URL: https://hectrvictorious.github.io/the-landing/
