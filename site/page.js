@@ -17,7 +17,8 @@
     multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '',
     habits: {}, gotHabits: false, hEdit: null, hArm: null, hWhy: false,
     add: '', addR: { due: '', time: '', repeat: '' }, addC: { ans: 'yesno', freq: 'daily', days: [] }, addO: '', remAll: false, mArm: null,
-    tts: null, speaking: false, dict: null, listening: false, sample: null
+    tts: null, speaking: false, dict: null, listening: false, sample: null,
+    notes: {}, n2c: '', n2cMeta: {}, n2cSeen: {}
   };
 
   /* ---------- dates (always the owner's clock, Eastern) ---------- */
@@ -131,6 +132,7 @@
 
   /* Put html into el only when it changed, and keep whatever he is typing (and where the cursor is) across the repaint. */
   function paint(el, html) {
+    html = withNotes(el, html);
     if (el.__html === html) return;
     const keep = {}; el.querySelectorAll('input[id], textarea[id], select[id]').forEach(i => { keep[i.id] = i.value; });
     const act = document.activeElement; const actId = act && act.id && el.contains(act) ? act.id : '';
@@ -138,6 +140,82 @@
     el.innerHTML = html; el.__html = html;
     Object.keys(keep).forEach(id => { const i = $(id); if (i && el.contains(i) && keep[id] && i.value !== keep[id]) i.value = keep[id]; });
     if (actId) { const i = $(actId); if (i && el.contains(i)) { try { i.focus({ preventScroll: true }); if (sel && i.setSelectionRange) i.setSelectionRange(sel[0], sel[1]); } catch (e) { /* focus is a nicety */ } } }
+  }
+
+  /* ---------- Note to Claude: a small box at the foot of every section ----------
+     Josh asked for it on December 4, 2026: a way to send Claude a thought about whatever he is reading. paint() runs every
+     section and every Life or Horizon card through withNotes(), which adds the box to the outermost one, so a section added
+     later gets it by itself. A note goes into the inbox as a capture with ref "note/<view>/<section>", text
+     'About "<section>" on <view>: <his words>' and value: what the section was showing (the one thing's title, say).
+     The next pass acts on it like any inbox note and writes its answer into meta/notes {items [{id (the note's inbox id),
+     key, title, said, reply, at}]}. The answer shows under the section it was about and, until he taps Got it, at the top
+     of Today. Got it adds an inbox answer with ref "seen/<id>"; the next pass then takes that answer out of meta/notes.
+     Every write here is one the phone app may make. */
+  const VIEW_NAME = { today: 'Today', checkin: 'Check in', life: 'Life', loops: 'Loops', horizon: 'Horizon' };
+  const unesc = s => String(s).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  const n2cSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'section';
+  const n2cId = k => 'n2c-' + String(k).replace(/[^A-Za-z0-9_-]/g, '-');
+  const N2C_HEAD = /^About ".*?" on [A-Za-z ]+: /;
+  function n2cReplies() {
+    const items = Array.isArray(S.notes.items) ? S.notes.items : [];
+    return items.filter(r => r && r.id && r.reply && !S.n2cSeen[r.id] && !S.inbox.some(n => n.ref === 'seen/' + r.id))
+      .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  }
+  function n2cReplyHtml(r, withTitle) {
+    const said = String(r.said || '').slice(0, 300);
+    return '<div class="n2c-reply"><p class="meta">' + (withTitle && r.title ? esc(r.title) + ' · ' : '') + (r.at ? esc(ago(r.at)) : '') +
+      (said ? (r.at || (withTitle && r.title) ? ' · ' : '') + 'you said “' + esc(said) + '”' : '') + '</p>' +
+      '<p><b>Claude:</b> ' + esc(r.reply) + '</p><button class="link" type="button" data-act="n2cseen" data-id="' + esc(r.id) + '">Got it</button></div>';
+  }
+  function n2cBox(key, view) {
+    const replies = view === 'today' ? [] : n2cReplies().filter(r => r.key === key);
+    const waiting = S.inbox.filter(n => n.kind === 'capture' && n.ref === 'note/' + key).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    let h = '<div class="n2c">' + replies.map(r => n2cReplyHtml(r, false)).join('') +
+      waiting.map(n => '<p class="n2c-wait">Sent to Claude: “' + esc(String(n.text || '').replace(N2C_HEAD, '').slice(0, 300)) + '” It gets read at the next pass.' +
+        '<button class="link" type="button" data-act="uncap" data-id="' + esc(n.id) + '">Take it back</button></p>').join('');
+    if (S.n2c === key) {
+      const id = n2cId(key);
+      h += '<label for="' + id + '" hidden>Note to Claude</label><textarea id="' + id + '" rows="2" maxlength="4000" placeholder="A thought, a question, a correction. Claude reads it at the next pass and answers here."></textarea>' +
+        '<div class="row"><button class="btn small primary" type="button" data-act="n2csend" data-id="' + esc(key) + '">Send to Claude</button>' +
+        '<button class="btn small quiet" type="button" data-act="n2c" data-id="">Cancel</button></div>';
+    } else if (S.db) {
+      h += '<button class="link" type="button" data-act="n2c" data-id="' + esc(key) + '">Note to Claude</button>';
+    }
+    return h + '</div>';
+  }
+  function withNotes(el, html) {
+    if (!/<(section|article class="(area|star))\b/.test(html)) return html;
+    const main = el.closest ? el.closest('main.view') : null;
+    const view = main && /^view-/.test(main.id) ? main.id.slice(5) : S.view;
+    const re = /<(section|article)\b([^>]*)>|<\/(section|article)>/g;
+    const stack = []; let out = ''; let last = 0; let m;
+    while ((m = re.exec(html))) {
+      if (m[1]) {
+        const eligible = m[1] === 'section' || /class="(area|star)\b/.test(m[2]);
+        stack.push({ tag: m[1], start: re.lastIndex, attrs: m[2], take: eligible && !stack.some(x => x.take) });
+        continue;
+      }
+      const top = stack.pop(); if (!top || top.tag !== m[3]) return html;   // not well formed: leave it as it is
+      if (!top.take) continue;
+      const inner = html.slice(top.start, m.index);
+      const h2 = /<h2 class="h"[^>]*>([\s\S]*?)<\/h2>/.exec(inner); const h3 = /<h3>([\s\S]*?)<\/h3>/.exec(inner);
+      const label = /aria-label="([^"]*)"/.exec(top.attrs);
+      let title = h2 ? unesc(h2[1]).split(' · ')[0] : top.tag === 'article' && h3 ? unesc(h3[1]) : label ? unesc(label[1]) : '';
+      if (!title) continue;
+      let subject = '';
+      if (!h2 && top.tag === 'section') { const s = /<h2[^>]*>([\s\S]*?)<\/h2>|<p class="(?:q|plan)">([\s\S]*?)<\/p>/.exec(inner); if (s) subject = unesc(s[1] || s[2] || ''); }
+      const key = view + '/' + n2cSlug(title);
+      S.n2cMeta[key] = { title, subject: subject.slice(0, 200), view };
+      out += html.slice(last, m.index) + n2cBox(key, view);
+      last = m.index;
+    }
+    return out + html.slice(last);
+  }
+  /* At the top of Today: every answer he hasn't tapped Got it on, wherever the note was written. */
+  function answersBlock() {
+    const list = n2cReplies(); if (!list.length) return '';
+    return '<section class="sec" aria-labelledby="n2cH"><h2 class="h" id="n2cH">Claude answered your notes · ' + list.length + '</h2><div>' +
+      list.map(r => n2cReplyHtml(r, true)).join('') + '</div></section>';
   }
 
   function render() {
@@ -803,10 +881,10 @@
     /* agents */
     const cutoff = addDays(todayYMD(), -8);
     const feeds = S.feeds.filter(f => f.sentence && (!validYMD(f.date) || f.date >= cutoff)).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
-    paint($('todayFeeds'), feeds.length ? '<section class="sec" aria-labelledby="fH"><h2 class="h" id="fH">From your agents</h2><div>' + feeds.map(f =>
+    paint($('todayFeeds'), answersBlock() + (feeds.length ? '<section class="sec" aria-labelledby="fH"><h2 class="h" id="fH">From your agents</h2><div>' + feeds.map(f =>
       '<div class="feed"><div class="fname">' + esc(f.name || f.agent || 'Agent') + '<span>' + esc(ago(f.at)) + '</span></div><p>' + esc(f.sentence) + '</p>' +
       (feedLines(f.detail).length ? '<ul>' + feedLines(f.detail).slice(0, 6).map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
-      (f.where ? '<p class="fwhere">' + esc(f.where) + '</p>' : '') + '</div>').join('') + '</div></section>' : '');
+      (f.where ? '<p class="fwhere">' + esc(f.where) + '</p>' : '') + '</div>').join('') + '</div></section>' : ''));
 
     /* coming up */
     const cu = (Array.isArray(d.comingUp) ? d.comingUp : []).filter(c => validYMD(c.date) && dayDiff(c.date, todayYMD()) >= 0);
@@ -970,6 +1048,7 @@
       '<section class="sec how"><h2 class="h">How this page works</h2><div>' +
       '<p>Each morning a new edition is written from your notes, your calendar, your personal mail, your recordings, your money and piano pages, and your agents\' headlines. It starts a little after 8 and is ready before 9. It picks one thing you\'ve been putting off and makes the first step small. A second, shorter pass runs after lunch, about 1:15. In between, the top of Today follows the clock.</p>' +
       '<p>Every tap here is saved right away and read at the next pass: I did it, Not today, Let it go, the steps and lists you tick, and anything you type or say under Tell The Landing. Nothing here sends email or contacts anyone. Your mail is only read: who wrote, and about what. Nothing in it is opened, moved, answered or deleted.</p>' +
+      '<p>Every section ends with Note to Claude. Write whatever crossed your mind while reading it: a question, a correction, an idea. The next pass reads it, acts on it where it can, and answers under that section and at the top of Today.</p>' +
       '<p>Hand it to Claude does what it says. The next pass does the part Claude can do alone (research, a draft, a comparison, a call sheet) and brings it back here for you to read. Drafts only: nothing gets sent, bought or signed.</p>' +
       '<p>Edit and send to Claude is on every task, and Edit is on each line of today\'s list. Type what should change, or what you meant. The next pass rewrites the task to match and tells you what it changed.</p>' +
       '<p>One habit at a time lives under Check in, with its one question near the top of Today. You choose it and tie it to something already in your day; the page asks once a day whether it happened; a day with no answer is only a blank. When it runs by itself you call it built, it joins your daily rhythm, and the next one starts.</p>' +
@@ -1629,6 +1708,24 @@
       addInbox({ kind: 'capture', text: text.slice(0, 4000) }).then(() => { ta.value = ''; toast('Got it. It gets filed with the next edition.'); }).catch(saveFail);
     },
     uncap(id) { if (S.db) S.db.doc('inbox/' + id).delete().catch(saveFail); },
+    n2c(key) {
+      S.n2c = key; render();
+      if (key) { const ta = $(n2cId(key)); if (ta) { try { ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'nearest' }); } catch (e) { /* focus is a nicety */ } } }
+    },
+    n2csend(key) {
+      const ta = $(n2cId(key)); const words = ta ? ta.value.trim() : ''; if (!words) { if (ta) ta.focus(); return; }
+      const meta = S.n2cMeta[key] || { title: key, subject: '', view: S.view };
+      const text = ('About "' + meta.title + '" on ' + (VIEW_NAME[meta.view] || meta.view) + ': ' + words).slice(0, 4000);
+      addInbox({ kind: 'capture', text, value: meta.subject || '', ref: 'note/' + key }).then(() => {
+        if (ta) ta.value = ''; S.n2c = ''; render();
+        toast(window.LandingApp ? 'Sent. Claude reads it at the next pass, and the answer shows here.' : 'Sent. Claude reads it at the next pass, about 8:10 or 1:10, and answers right here.');
+      }).catch(saveFail);
+    },
+    n2cseen(id) {
+      if (!S.db || !id) return;
+      S.n2cSeen[id] = true; render();
+      addInbox({ kind: 'answer', text: '', value: '', ref: 'seen/' + id }).catch(e => { delete S.n2cSeen[id]; render(); saveFail(e); });
+    },
     addloop() {
       const t = $('newTitle'); const title = t.value.trim(); if (!title || !S.db) { t.focus(); return; }
       const id = (title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'loop') + '-' + Math.random().toString(36).slice(2, 6);
@@ -1756,6 +1853,7 @@
     db.doc('meta/config').onSnapshot(s => { S.config = (s.exists && s.data()) || {}; schedule(); }, () => {});
     db.doc('meta/next').onSnapshot(s => { S.next = s.exists ? s.data() : null; schedule(); }, () => {});
     db.doc('meta/prefs').onSnapshot(s => { S.prefs = (s.exists && s.data()) || {}; schedule(); }, () => {});
+    db.doc('meta/notes').onSnapshot(s => { S.notes = (s.exists && s.data()) || {}; schedule(); }, () => {});
     if (!window.LandingApp) db.doc('meta/app').onSnapshot(s => { S.appInfo = s.exists ? s.data() : null; schedule(); }, () => {});
   }
   window.addEventListener('landing-sync', schedule);

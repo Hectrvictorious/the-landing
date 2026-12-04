@@ -1,3 +1,4 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,7 +8,7 @@
 <meta name="description" content="One page for the day: the one thing, today, every part of life, and what's coming.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261130T140303">
+<meta name="landing-build" content="20261204T194847">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -188,6 +189,14 @@ ul { list-style: none; margin: 0; padding: 0; }
 /* Capture */
 .capture textarea { width: 100%; font: inherit; color: var(--ink); background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; resize: vertical; min-height: 64px; }
 .capture textarea:focus { border-color: var(--ink-2); outline: none; }
+.n2c { display: flex; flex-direction: column; gap: 8px; }
+.n2c > .link { align-self: flex-start; font-size: 14.5px; min-height: 34px; padding: 4px 0; }
+.n2c textarea { width: 100%; font: inherit; color: var(--ink); background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; resize: vertical; min-height: 64px; }
+.n2c textarea:focus { border-color: var(--ink-2); outline: none; }
+.n2c-wait { font-family: var(--font-ui); font-size: 13.5px; color: var(--muted); }
+.n2c-wait .link { font-size: 13.5px; min-height: 30px; padding: 2px 0; margin-left: 6px; }
+.n2c-reply { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 4px; }
+.n2c-reply .link { align-self: flex-start; font-size: 14.5px; min-height: 34px; padding: 2px 0; }
 .caplist li { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; color: var(--ink-2); }
 .caplist button { background: none; border: 0; color: var(--muted); font-family: var(--font-ui); font-size: 13px; text-decoration: underline; cursor: pointer; padding: 4px; }
 
@@ -429,3 +438,5 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 <script src="page.js"></script>
 </body>
 </html>
+
+</body></html>

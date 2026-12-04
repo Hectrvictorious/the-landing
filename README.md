@@ -19,6 +19,8 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
   expires, make a new one the same way and replace it there.
 - Every tap in the app is saved on the device first, then sent back through the relay, sealed. The next morning the
   agent opens those, checks each one against a short list of things a tap may change, and applies them.
+- Every section ends with **Note to Claude**. A note is an ordinary tap: it goes into the inbox (ref `note/<view>/<section>`)
+  and the next pass answers it in `meta/notes`, which comes back with the edition. **Got it** clears an answer.
 - "Sealed" means AES-GCM with a 256-bit key. The key exists only on the owner's devices and in his private Claude
   page. It reaches a device in the link that sets it up, after the `#`, and that part of a link never reaches a server.
   The relay, GitHub and anyone reading this repository see only ciphertext.
