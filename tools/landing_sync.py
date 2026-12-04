@@ -514,7 +514,7 @@ def push_github(repo, edition_file, sid, token=''):
         api = f'https://api.github.com/repos/{repo}/actions/workflows/site.yml/dispatches'
         if token:
             hdr = os.path.join(tmp, 'h')
-            with open(hdr, 'w') as fh: fh.write(f'Authorization: Bearer {token}\nAccept: application/vnd.github+json\n')
+            with open(hdr, 'w') as fh: fh.write(f'Authorization: Bearer {token}\nAccept: application/vnd.github+json\nContent-Type: application/json\n')
             cmd = ['curl', '-sS', '-m', '30', '-o', os.devnull, '-w', '%{http_code}', '-X', 'POST', '-H', '@' + hdr, '-d', '{"ref":"main"}', api]
         else:
             cmd = ['gh', 'api', '-X', 'POST', f'repos/{repo}/actions/workflows/site.yml/dispatches', '-f', 'ref=main']
