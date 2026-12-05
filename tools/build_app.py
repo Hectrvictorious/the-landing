@@ -14,14 +14,27 @@ root = pathlib.Path(__file__).resolve().parent.parent
 src = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')
 build = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S')
 
+# A copy of the page read back from Claude can come wrapped in a second, outer document (its own doctype, head and
+# body around the page). Inside that wrapper the page's head lands in the body, where browsers ignore its security
+# policy and its manifest. So keep only the page itself.
+starts = [w.start() for w in re.finditer(r'<!doctype html', src, re.I)]
+if len(starts) == 2:
+    inner = src[starts[1]:]
+    end = re.search(r'</html>\s*</body>\s*</html>\s*$', inner, re.I)
+    if not end: sys.exit('the page is wrapped in a second document, but the wrapper does not end where expected')
+    src = inner[:end.start()] + '</html>\n'
+    print('unwrapped the page from an outer document')
+
 m = re.search(r'<script>\n(.*?)</script>\s*</body>', src, re.S)
 if not m: sys.exit('could not find the page script')
 script = m.group(1)
 html = src[:m.start()] + '<script src="app.js"></script>\n<script src="page.js"></script>\n</body>' + src[m.end():]
 if '<script>' in html: sys.exit('an inline script is left in the page; the app does not allow those')
+if len(re.findall(r'<!doctype html', html, re.I)) != 1 or len(re.findall(r'<head[\s>]', html, re.I)) != 1 or len(re.findall(r'<body[\s>]', html, re.I)) != 1:
+    sys.exit('the page should be one document with one head and one body')
 
 csp = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh; "
+       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; "
        "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'")
 head = '\n'.join([
     '<meta http-equiv="Content-Security-Policy" content="' + csp + '">',
