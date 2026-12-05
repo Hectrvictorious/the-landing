@@ -2,8 +2,9 @@
    The app shell is cached so the page opens with no signal. Every published build changes BUILD, so the phone
    notices a new version the next time the app is opened (or comes back to the screen), caches it fresh, takes over,
    and tells open pages. A page reloads only if its own build is different. Nothing ever needs reinstalling.
-   data/sync.json (the sealed copy of the latest edition) is network-first with a cached fallback. */
-const BUILD = '20261204T194847';
+   data/sync.json (the sealed copy of the latest edition) is network-first with a cached fallback. The newest edition
+   itself comes straight from GitHub (see app.js) and isn't handled here: the device keeps it once it has arrived. */
+const BUILD = '20261205T141814';
 const VERSION = 'landing-' + BUILD;
 const SHELL = ['./', './index.html', './app.js', './page.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 let isUpdate = false;

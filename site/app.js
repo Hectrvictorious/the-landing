@@ -4,9 +4,11 @@
    the page the same kind of database, kept on this device: the last edition that arrived (the "base") plus
    everything tapped since (the "ops"). Taps show at once and are saved here first.
 
-   Editions arrive, and taps leave, as sealed envelopes through a public relay (ntfy.sh): AES-GCM with a key that
-   exists only on the owner's devices and in his private Claude page. The key comes in the link that set this
-   device up, after the #, and that part of a link never reaches a server. The relay and GitHub hold only ciphertext.
+   Editions and taps travel as sealed envelopes: AES-GCM with a key that exists only on the owner's devices and in
+   his private Claude page. The key comes in the link that set this device up, after the #, and that part of a link
+   never reaches a server. Each edition is read straight from the repository's "editions" branch on GitHub, where
+   the agent puts it; the site's sealed copy and the public relay (ntfy.sh) are the fallbacks. Taps leave through the
+   relay. GitHub and the relay hold only ciphertext.
 
    Nothing personal is written in this file. */
 (() => {
@@ -14,6 +16,7 @@
   const TEST = window.__LANDING_TEST__ || null;
   const RELAY = (TEST && TEST.relay) || 'https://ntfy.sh/';
   const ARCHIVE = (TEST && TEST.archive) || 'data/sync.json';
+  const EDITION = (TEST && TEST.edition) || 'https://raw.githubusercontent.com/Hectrvictorious/the-landing/editions/edition.json';
   const LS = 'tl.';
   const CHUNK = 2700;                 // payload bytes per envelope, so each relay message stays under 4 KB
   const DAY = 864e5;
@@ -227,6 +230,18 @@
     SY.polling = false; notify();
     flush();
   }
+  /* The agent puts each new edition, sealed, on the repository's "editions" branch, and GitHub serves that file to
+     anyone within about five minutes. Reading it there needs nothing else to happen first: not the site being
+     published again, and not the relay. Only editions are taken from it. */
+  async function loadEdition() {
+    if (!K.key) return;
+    try {
+      const r = await fetchT(EDITION, { cache: 'no-cache' }, 15000);
+      if (!r.ok) return;
+      const j = await r.json();
+      await ingest(Array.isArray(j && j.events) ? j.events.filter(e => isObj(e) && e.k === 's') : []);
+    } catch (e) { /* offline, or no edition yet */ }
+  }
   /* The relay forgets a message after about 12 hours, so the site keeps a sealed copy of the latest edition and the
      recent taps. A tap of ours that copy is still missing three hours on goes out again, so it isn't lost. */
   async function loadArchive() {
@@ -251,7 +266,7 @@
     if (added) { save('out'); flushSoon(); }
   }
   let syncing = null;
-  function sync() { if (!syncing) syncing = (async () => { await poll(); await loadArchive(); })().catch(() => {}).then(() => { syncing = null; }); return syncing; }
+  function sync() { if (!syncing) syncing = (async () => { await loadEdition(); await poll(); await loadArchive(); })().catch(() => {}).then(() => { syncing = null; }); return syncing; }
 
   /* ---------- reading aloud and speaking a note, with the phone's own voices ---------- */
   const tts = ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) ? (() => {

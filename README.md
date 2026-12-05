@@ -10,10 +10,14 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
 - The page itself is written once and runs in two places: inside Claude, where it reads a private database, and
   here as an app, where `site/app.js` gives it the same kind of database kept on the device.
 - Each morning an agent writes the day's edition into the private database, then seals a copy and puts it on this
-  repository's `editions` branch (one commit, replaced every time, so no history builds up) and starts the site's
-  workflow, which adds it to the site's sealed copy. The app picks it up the next time it is opened, about a minute
-  later. This is how the ferry app stays reliable: its data travels with its own site, not through a relay's limits.
-  If GitHub can't be reached, the agent falls back to posting the edition to the relay (ntfy.sh) as before.
+  repository's `editions` branch (one commit, replaced every time, so no history builds up). The app reads it
+  straight from there (GitHub serves the file within about five minutes of the push), so nothing else has to happen
+  for the phone to get it. This is how the ferry app stays reliable: its data travels with its own repository, not
+  through a relay's limits. If GitHub can't be reached, the agent falls back to posting the edition to the relay
+  (ntfy.sh) as before.
+- The agent also asks the site's workflow to add the edition to the site's sealed copy, but the phone doesn't wait
+  for that. From the daily scheduled task GitHub refuses the request (403), and GitHub runs the workflow's own timer
+  only every few hours, so the site's copy can be hours behind. It is a fallback and the long-term store for taps.
   The agent pushes with a GitHub key limited to this repository (Contents and Actions, read and write). The key is
   kept in the private page's `meta/github` document, never in this repository, and the tool never prints it. When it
   expires, make a new one the same way and replace it there.
@@ -36,7 +40,7 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
 ## What's in here
 
 - `site/` — the app. `index.html` and `page.js` are the page (built, see below). `app.js` is the device database,
-  the sealing and the relay. `sw.js`, `manifest.json` and the icons make it installable and let it open offline.
+  the sealing, reading editions from the `editions` branch, and the relay. `sw.js`, `manifest.json` and the icons make it installable and let it open offline.
 - `tools/build_app.py` — rebuilds `site/index.html` and `site/page.js` from the page's source and stamps a new build.
 - `tools/landing_sync.py` — the agent's side: `collect` brings the phone's taps in, `publish` sends an edition out
   (to the `editions` branch, or the relay as a fallback).
