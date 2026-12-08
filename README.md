@@ -50,7 +50,9 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
 ## Updates reach the phone by themselves
 
 Push to `main` and the workflow publishes. The next time the app is opened (or brought back to the screen), the
-service worker picks up the new build and the page reloads once. Nobody reinstalls anything.
+service worker picks up the new build and the page reloads once. Nobody reinstalls anything. It clears only The
+Landing's own older builds (caches named `landing-…`), since other apps at the same address, like the Gardyn Plant
+Book, keep their offline copies there too.
 
 ## Linking a device
 
