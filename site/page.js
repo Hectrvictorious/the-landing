@@ -831,7 +831,7 @@
       (S.days.length > 1 ? '<div class="ed-nav">' +
       '<button type="button" data-act="older"' + (S.dayIdx >= S.days.length - 1 ? ' disabled' : '') + ' aria-label="Earlier edition">‹ Earlier</button>' +
       '<button type="button" data-act="newer"' + (S.dayIdx <= 0 ? ' disabled' : '') + ' aria-label="Later edition">Later ›</button></div>' : '') + '</div>';
-    if (!isToday && S.dayIdx === 0) h += '<p class="notice">This is ' + esc(fWeekday.format(asDate(d.date))) + '\'s edition. Today\'s is ready before 9 in the morning.</p>';
+    if (!isToday && S.dayIdx === 0) h += behindNotice(d);
     const live0 = S.dayIdx === 0 && !!S.db;
     if (live0 && isToday) h += nowCard(d);
     if (live0) h += remindersBlock(d);
@@ -982,6 +982,18 @@
   }
 
   const safeAppUrl = u => (/^https:\/\/[a-z0-9.-]+\.github\.io\/[A-Za-z0-9._\/-]*$/.test(String(u || '')) ? String(u) : '');
+  /* Since December 9, 2026 the phone opens this page in Claude, which is always current. The app keeps Health and a
+     copy for when there's no signal; its copy catches up only when Claude can carry one over. */
+  const LIVE_PAGE = 'https://claude.ai/artifact/CnwPP3qZ9F9NBQmzL7FcFj';
+  /* The newest edition here isn't today's. In the app: point to the page in Claude. Inside Claude: before 9 it is
+     simply early; after 9 the morning run has missed, so say so plainly. */
+  function behindNotice(d) {
+    if (window.LandingApp) return '<div class="notice"><p><b>This copy is from ' + esc(d.long || fLong.format(asDate(d.date))) + '.</b> Today\'s page is in Claude, where it\'s always current. Tap things there: taps made here may not reach it.</p>' +
+      '<div class="row"><a class="btn small primary" href="' + LIVE_PAGE + '" target="_blank" rel="noopener">Open today\'s page</a></div></div>';
+    const wd = esc(fWeekday.format(asDate(d.date)));
+    if (clockNow() < 9) return '<p class="notice">This is ' + wd + '\'s edition. Today\'s is ready before 9 in the morning.</p>';
+    return '<div class="notice bad"><p><b>Today\'s edition hasn\'t been written yet.</b> This is ' + wd + '\'s. The morning run should have finished by 9. If it was missed, the 1:10 PM run writes it.</p></div>';
+  }
   /* When copying isn't allowed where the page is running, show the link so it can be copied by hand. */
   function linkField(link) { return S.showLink ? '<div class="linkbox"><input type="text" class="link-out" readonly value="' + esc(link) + '" aria-label="The link"></div><p class="meta">Press and hold the link, choose Select all, then Copy.</p>' : ''; }
   function copyLink(link) {
@@ -1014,8 +1026,8 @@
         '<p>' + (st.linked ? 'Linked. ' + (when ? 'The newest edition here arrived ' + esc(when) + '.' : 'No edition has arrived yet. The next one comes before 9 in the morning.') : 'Not linked yet.') +
         (st.waiting ? ' ' + st.waiting + ' tap' + (st.waiting === 1 ? ' is' : 's are') + ' waiting to go out. They\'re saved here and will send by themselves.' : st.linked ? ' Everything you\'ve tapped has been sent.' : '') + '</p>' +
         (st.err ? '<p class="notice bad">' + esc(st.err) + '</p>' : '') +
-        '<p class="meta">Your taps are saved on this device first, then sent sealed. The page in Claude catches up each morning.</p>' +
-        '<div class="row"><button class="btn small" type="button" data-act="appsync">Check for updates</button>' +
+        '<p class="meta">The page in Claude is the one that\'s always current. This copy catches up only when Claude can carry one over, and taps made here may not reach it.</p>' +
+        '<div class="row"><a class="btn small primary" href="' + LIVE_PAGE + '" target="_blank" rel="noopener">Open today\'s page</a><button class="btn small" type="button" data-act="appsync">Check for updates</button>' +
         (st.linked ? '<button class="btn small quiet" type="button" data-act="appunlink">' + (S.unlinkArm ? 'Tap again to unlink' : 'Unlink this device') + '</button>' : '') + '</div>' +
         (st.linked && A.joinLink ? '<p class="meta">Want this in a different browser on this phone?</p><div class="row">' + chromeHop(A, 'btn small') +
           '<button class="btn small" type="button" data-act="appcopy">Copy the link</button></div>' + linkField(A.joinLink()) : '') +
@@ -1029,7 +1041,7 @@
       '<div class="row"><a class="btn primary" href="' + esc(url + '#join=' + app.key) + '" target="_blank" rel="noopener">Open the phone app</a>' +
       '<button class="btn small" type="button" data-act="copylink">Copy the link</button></div>' + linkField(url + '#join=' + app.key) +
       '<p class="meta">The button opens in your phone\'s default browser. If that isn\'t the one you want the app in, tap Copy the link, open the app in the browser you do want, and paste it into the box there.</p>' +
-      '<p class="meta">The app and this page trade notes once a day, with the morning edition: what you tap in one shows in the other the next morning.</p>' +
+      '<p class="meta">Use this page in Claude on your phone too: it is always current. The app is where Health lives, and its copy of the day catches up only when Claude can carry one over.</p>' +
       '<p class="meta">That button carries this page\'s key. Only use it on your own devices, and don\'t forward the link it opens.</p></div></section>';
   }
 
@@ -1112,10 +1124,15 @@
         : '<p>Your ring\'s heart rate, live, with its log of the day and your steps. No ring app needed.</p>') +
         '<div class="row"><button class="btn primary" type="button" data-act="openhealth">Open Health</button></div></div></section>';
     }
+    /* Inside Claude the card is always here too, so the ring has one place on the page. Claude's frame can't use
+       Bluetooth, so Health itself runs in the app; the card lists the days the phone has sent, when there are any. */
     const list = S.ring.filter(x => validYMD(x.day) && ringLine(x)).slice(0, 4);
-    if (!list.length) return '';
-    return head + list.map(x => '<p><b>' + esc(ringDayName(x.day)) + ':</b> ' + esc(ringLine(x)) + '</p>').join('') +
-      '<p class="meta">From your ring, sent by the Health page on your phone.</p></div></section>';
+    const appUrl = safeAppUrl((S.appInfo || {}).url);
+    return head + (list.length ? list.map(x => '<p><b>' + esc(ringDayName(x.day)) + ':</b> ' + esc(ringLine(x)) + '</p>').join('') +
+        '<p class="meta">From your ring, sent by the Health page on your phone.</p>'
+      : '<p>Your ring\'s heart rate, live, with its log of the day and your steps. It runs in The Landing app in Chrome on your phone, because Claude\'s pages can\'t use Bluetooth.</p>') +
+      (appUrl ? '<div class="row"><a class="btn primary" href="' + esc(appUrl.replace(/\/?$/, '/') + 'health.html') + '" target="_blank" rel="noopener">Open Health</a></div>' : '') +
+      '<p class="meta">On your phone the surest way in is the app\'s icon: open it, then Check in, Health. Or press and hold the icon and pick Health.</p></div></section>';
   }
 
   /* Up to three candidates for tomorrow's one thing: what's due within a week first, then the heaviest. */
@@ -1749,7 +1766,7 @@
       const text = ('About "' + meta.title + '" on ' + (VIEW_NAME[meta.view] || meta.view) + ': ' + words).slice(0, 4000);
       addInbox({ kind: 'capture', text, value: meta.subject || '', ref: 'note/' + key }).then(() => {
         if (ta) ta.value = ''; S.n2c = ''; render();
-        toast(window.LandingApp ? 'Sent. Claude reads it at the next pass, and the answer shows here.' : 'Sent. Claude reads it at the next pass, about 8:10 or 1:10, and answers right here.');
+        toast(window.LandingApp ? 'Saved here, but it may not reach Claude. Send notes from the page in Claude.' : 'Sent. Claude reads it at the next pass, about 8:10 or 1:10, and answers right here.');
       }).catch(saveFail);
     },
     n2cseen(id) {
