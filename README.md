@@ -65,8 +65,9 @@ Internet or Firefox, and not inside Claude's artifact frame, which is why this p
   the page gives it the phone's local time, so the ring's days are the phone's days.
 - The phone keeps 30 days in its own storage (`tl.ring`). Each day's numbers go to the private page as one whole
   document, `ring/<date>`, sealed like every other tap: the heart-rate log, resting heart rate (the lowest half hour of
-  the log), low, high and average, steps, distance, and any live or blood oxygen readings. Today's goes at most every
-  two hours; a finished day goes once. Editions don't carry these back to the phone, which has its own copy.
+  the log), low, high and average, steps, distance, and any live or blood oxygen readings. Each day goes once, after it
+  is over (the first time the page has read that day's whole log), because the Landing run saves a new document but
+  can't replace one it hasn't read. Editions don't carry these back to the phone, which has its own copy.
   `landing_sync.py` takes in `ring/<date>` only as a whole day with known fields and sensible numbers.
 - If a ring connects but doesn't answer the way the page expects, the page says so and **Copy the details for Claude**
   gives what's needed to work out its dialect.
