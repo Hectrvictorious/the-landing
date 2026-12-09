@@ -41,11 +41,39 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
 
 - `site/` — the app. `index.html` and `page.js` are the page (built, see below). `app.js` is the device database,
   the sealing, reading editions from the `editions` branch, and the relay. `sw.js`, `manifest.json` and the icons make it installable and let it open offline.
+  `health.html`, `health.js` and `ring.js` are the Health page (see below); they are written by hand, not built.
 - `tools/build_app.py` — rebuilds `site/index.html` and `site/page.js` from the page's source and stamps a new build.
 - `tools/landing_sync.py` — the agent's side: `collect` brings the phone's taps in, `publish` sends an edition out
   (to the `editions` branch, or the relay as a fallback).
 - `tools/merge_sync.py` — the workflow's side: refreshes the sealed copy. It never sees the key.
 - `.github/workflows/site.yml` — publishes the site on every push, and every half hour refreshes the sealed copy.
+- `tools/test_ring.js`, `tools/test_ring_rule.py`, `tools/test_health.py` (with `tools/mock_ring.js`) — checks for the
+  Health page: the ring's messages, the agent's rule for ring taps, and the page itself in a browser with a pretend ring.
+
+## Health: the smart ring
+
+`health.html` talks to a COLMI smart ring (the R02 family and the rings that use the same QRing app) straight from
+Chrome over Bluetooth, with no app of the ring maker's. Open it from the Health card in Check in, or long-press the
+app's icon and pick Health. Web Bluetooth works in Chrome on Android (the installed app or a tab), not in Samsung
+Internet or Firefox, and not inside Claude's artifact frame, which is why this page lives only here.
+
+- It shows the heart rate live (the ring measures again every few seconds while the page is open; a live session
+  pauses itself after 15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the
+  last three days each time it connects (a week on request), checks blood oxygen on demand, and can turn on or change
+  how often the ring logs heart rate by itself.
+- The ring keeps whatever clock it is given and has no time zones. Like Gadgetbridge and the ring maker's own app,
+  the page gives it the phone's local time, so the ring's days are the phone's days.
+- The phone keeps 30 days in its own storage (`tl.ring`). Each day's numbers go to the private page as one whole
+  document, `ring/<date>`, sealed like every other tap: the heart-rate log, resting heart rate (the lowest half hour of
+  the log), low, high and average, steps, distance, and any live or blood oxygen readings. Today's goes at most every
+  two hours; a finished day goes once. Editions don't carry these back to the phone, which has its own copy.
+  `landing_sync.py` takes in `ring/<date>` only as a whole day with known fields and sensible numbers.
+- If a ring connects but doesn't answer the way the page expects, the page says so and **Copy the details for Claude**
+  gives what's needed to work out its dialect.
+
+The ring's language (`ring.js`) was worked out from colmi_r02_client by Wesley Ellis
+(https://github.com/tahnok/colmi_r02_client, MIT licence) and Gadgetbridge's COLMI support (https://gadgetbridge.org);
+`tools/test_ring.js` checks it against messages recorded from real rings.
 
 ## Updates reach the phone by themselves
 

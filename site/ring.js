@@ -1,0 +1,142 @@
+/* The Landing — the ring's language.
+
+   A COLMI smart ring talks over Bluetooth in 16-byte messages. The first byte says what a message is about and the
+   last is a checksum: the other fifteen bytes added up, kept to one byte. This file builds the messages the Health
+   page sends and reads the ones the ring sends back. Nothing here touches Bluetooth or the page; health.js does that.
+
+   Worked out from two open-source projects that talk to these rings: colmi_r02_client by Wesley Ellis
+   (https://github.com/tahnok/colmi_r02_client, MIT licence) and Gadgetbridge's COLMI support
+   (https://gadgetbridge.org). The ring has no time zones: it keeps whatever clock it is given. Like Gadgetbridge and
+   the ring maker's own app, this page gives it the phone's local time, so the ring's days are this phone's days.
+   A time read from the ring is "clock time": the local date and time written as if it were UTC.
+
+   Nothing personal is in this file. */
+(function (root) {
+  'use strict';
+  const SERVICE = '6e40fff0-b5a3-f393-e0a9-e50e24dcca9e';
+  const WRITE = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+  const NOTIFY = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+  /* Asked for as well, only so that a ring which doesn't answer on the R02's channel can still say what it has. */
+  const OTHER_SERVICES = [
+    ['Nordic serial channel', '6e400001-b5a3-f393-e0a9-e50e24dcca9e'],
+    ['COLMI large-data channel', 'de5bf728-d711-4e47-af26-65e3012a5dc7'],
+    ['Device information', 'device_information'],
+    ['Battery', 'battery_service'],
+    ['Heart rate', 'heart_rate']
+  ];
+  const CMD = { SET_TIME: 1, BATTERY: 3, BLINK: 16, HR_LOG: 21, HR_SETTINGS: 22, PACKET_SIZE: 47, STEPS: 67, FIND: 80, LIVE: 105, LIVE_STOP: 106, NOTE: 115 };
+  const LIVE = { HEART_RATE: 1, SPO2: 3 };
+  /* What the ring says on its own (messages that start with 115): */
+  const NOTE = { NEW_HR: 1, NEW_SPO2: 3, NEW_STEPS: 4, BATTERY: 12, ACTIVITY: 18 };
+
+  function packet(cmd, data) {
+    const p = new Uint8Array(16);
+    p[0] = cmd & 255;
+    if (data) for (let i = 0; i < data.length && i < 14; i++) p[i + 1] = data[i] & 255;
+    let s = 0; for (let i = 0; i < 15; i++) s += p[i];
+    p[15] = s & 255;
+    return p;
+  }
+  function checksumOk(p) { if (!p || p.length !== 16) return false; let s = 0; for (let i = 0; i < 15; i++) s += p[i]; return (s & 255) === p[15]; }
+  const bcd = n => ((Math.floor(n / 10) % 10) << 4) | (n % 10);
+  const unbcd = b => ((b >> 4) & 15) * 10 + (b & 15);
+  const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
+  const be24 = (p, at) => (p[at] << 16) | (p[at + 1] << 8) | p[at + 2];
+  const hex = p => Array.from(p || [], b => b.toString(16).padStart(2, '0')).join(' ');
+  /* the ring's clock for a moment on this phone, in milliseconds, and back */
+  const clock = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
+  const fromClock = ms => { const u = new Date(ms); return new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours(), u.getUTCMinutes(), u.getUTCSeconds()); };
+
+  /* ---------- what the page sends ---------- */
+  const build = {
+    /* the phone's local time; the last byte picks English (the ring has no screen, but it is told anyway) */
+    setTime(date) {
+      const d = date || new Date();
+      return packet(CMD.SET_TIME, [bcd(d.getFullYear() % 100), bcd(d.getMonth() + 1), bcd(d.getDate()), bcd(d.getHours()), bcd(d.getMinutes()), bcd(d.getSeconds()), 1]);
+    },
+    battery: () => packet(CMD.BATTERY),
+    blink: () => packet(CMD.BLINK),
+    /* the ring's green light stays on for a few seconds */
+    find: () => packet(CMD.FIND, [0x55, 0xaa]),
+    /* the day to read, as the ring's clock at that day's midnight, in seconds */
+    hrLog: startSec => packet(CMD.HR_LOG, [startSec & 255, (startSec >>> 8) & 255, (startSec >>> 16) & 255, (startSec >>> 24) & 255]),
+    hrSettingsRead: () => packet(CMD.HR_SETTINGS, [1]),
+    hrSettingsWrite: (enabled, minutes) => packet(CMD.HR_SETTINGS, [2, enabled ? 1 : 2, Math.max(1, Math.min(255, minutes | 0))]),
+    /* 0 is today, 1 the day before, and so on */
+    steps: dayOffset => packet(CMD.STEPS, [dayOffset & 255, 0x0f, 0x00, 0x5f, 0x01]),
+    liveStart: kind => packet(CMD.LIVE, [kind, 1]),
+    liveContinue: kind => packet(CMD.LIVE, [kind, 3]),
+    liveStop: kind => packet(CMD.LIVE_STOP, [kind, 0, 0])
+  };
+
+  /* ---------- what the ring sends back ---------- */
+  const read = {
+    battery: p => ({ level: p[1], charging: p[2] !== 0 }),
+    /* a live reading. error 0: a good reading, and a value of 0 means it is still measuring;
+       1: the ring isn't sitting right on the finger; 2: a passing hiccup, wait for the next one */
+    live: p => ({ kind: p[1], error: p[2], value: p[3] }),
+    hrSettings: p => ({ enabled: p[2] === 1 ? true : p[2] === 2 ? false : null, minutes: p[3] }),
+    /* something the ring says without being asked: new readings are ready, its battery, or the day's running totals */
+    note(p) {
+      const kind = p[1];
+      if (kind === NOTE.BATTERY) return { kind: kind, battery: { level: p[2], charging: p[3] === 1 } };
+      if (kind === NOTE.ACTIVITY) return { kind: kind, steps: be24(p, 2), kcal: Math.round(be24(p, 5) / 10), meters: be24(p, 8) };
+      return { kind: kind };
+    }
+  };
+
+  /* One day's heart-rate log comes as several messages: first a count of messages and the minutes between readings,
+     then the day's start (clock time, in seconds) with the first nine readings, then thirteen readings in each message
+     after that. A reading of 0 means none was taken then. */
+  function hrLogReader() {
+    let size = 0, range = 5, start = 0;
+    const values = [];
+    const result = extra => {
+      const per = range >= 1 && range <= 60 ? range : 5;
+      const slots = Math.floor(1440 / per);
+      const v = values.slice(0, slots).map(x => (x == null ? 0 : x));
+      return Object.assign({ done: true, start: start, range: per, values: v }, extra || {});
+    };
+    return {
+      feed(p) {
+        const sub = p[1];
+        if (sub === 255) return { done: true, none: true };
+        if (sub === 0) {
+          size = p[2]; range = p[3] || 5;
+          return size < 2 ? { done: true, none: true } : null;
+        }
+        if (sub === 1) { start = u32(p, 2); for (let i = 0; i < 9; i++) values[i] = p[6 + i]; }
+        else { const at = 9 + (sub - 2) * 13; for (let i = 0; i < 13; i++) values[at + i] = p[2 + i]; }
+        return size && sub >= size - 1 ? result() : null;
+      },
+      /* if the ring goes quiet before the last message, keep what came */
+      partial: () => (start ? result({ partial: true }) : { done: true, none: true })
+    };
+  }
+
+  /* One day's steps come as a header, then one message per quarter hour that had movement. Each carries its date,
+     which quarter hour it was, calories, steps and distance in metres. "clock" is that quarter hour's start. */
+  function stepsReader() {
+    let first = true, newCalories = false;
+    const rows = [];
+    return {
+      feed(p) {
+        if (first && p[1] === 255) return { done: true, none: true, rows: [] };
+        if (first && p[1] === 240) { newCalories = p[3] === 1; first = false; return null; }
+        first = false;
+        const r = {
+          year: 2000 + unbcd(p[1]), month: unbcd(p[2]), day: unbcd(p[3]), slot: p[4], index: p[5], count: p[6],
+          cal: (p[7] | (p[8] << 8)) * (newCalories ? 10 : 1), steps: p[9] | (p[10] << 8), meters: p[11] | (p[12] << 8)
+        };
+        r.clock = Date.UTC(r.year, r.month - 1, r.day, Math.floor(r.slot / 4), (r.slot % 4) * 15);
+        rows.push(r);
+        return r.index >= r.count - 1 ? { done: true, rows: rows } : null;
+      },
+      partial: () => ({ done: true, rows: rows, partial: true })
+    };
+  }
+
+  const api = { SERVICE, WRITE, NOTIFY, OTHER_SERVICES, CMD, LIVE, NOTE, packet, checksumOk, bcd, unbcd, u32, be24, hex, clock, fromClock, build, read, hrLogReader, stepsReader };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.Ring = api;
+})(typeof self !== 'undefined' ? self : this);
