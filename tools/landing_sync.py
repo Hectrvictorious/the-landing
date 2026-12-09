@@ -10,9 +10,19 @@ The page's notes live in a private database. The phone app can't reach it, so ea
             repository's "editions" branch, then asks the site to publish it), the way the ferry app works, and
             falls back to the relay only if GitHub can't be reached. --via relay|both changes that.
 
+Since December 9, 2026 Claude's scheduled runs have no tool that saves the private database as files, and a run must
+never read the keys into its own log. So the private page carries the export itself (see "carrying the page" in
+page.js), and three small commands do the run's side of it:
+  ask       makes a one-time key pair for this run and prints the job to write into the page's database (jobs/<id>).
+  unpack    opens the sealed picture the page saved for that job (read back with read_asset) into an export folder.
+  pack      seals the documents that collect changed, with the phone key, into a picture for the page to write back.
+
 The key never leaves the agent's sandbox, the private database and the owner's devices.
 
 Usage:
+  landing_sync.py ask     --job-dir DIR
+  landing_sync.py unpack  --png FILE --job-dir DIR --export DIR
+  landing_sync.py pack    --out DIR --export DIR
   landing_sync.py check   --export DIR --key-file FILE
   landing_sync.py collect --export DIR --key-file FILE --out DIR
   landing_sync.py publish --export DIR --key-file FILE --out DIR
@@ -20,7 +30,7 @@ An export is one folder per collection (areas, loops, days, meta, ...) holding o
 <document id>.json, either the document's fields or {id, data, version}. The key file is the key itself, or the
 private page's meta/app document as exported (the key is read from its "key" field and never printed).
 Needs: pip install cryptography."""
-import argparse, base64, copy, datetime, gzip, hashlib, json, os, re, secrets, subprocess, sys, tempfile, time
+import argparse, base64, copy, datetime, gzip, hashlib, json, os, re, secrets, struct, subprocess, sys, tempfile, time, zlib
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -490,6 +500,142 @@ def cmd_publish(a):
     if not summary['ok']: sys.exit(2)
 
 
+# ---------- the page carries the export (since December 9, 2026) ----------
+EXPORT_INFO = b'the-landing export v1'
+APPLY_ORDER_LAST = 'meta/sync'
+
+
+def job_paths(d):
+    return os.path.join(d, 'job.json'), os.path.join(d, 'job.key')
+
+
+def cmd_ask(a):
+    """A one-time P-256 key pair: the private half stays in the job folder (never printed), the public half goes into
+    the job the run writes to jobs/<id>. The page seals its export to that key, so only this run can open it."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization
+    os.makedirs(a.job_dir, exist_ok=True)
+    jf, kf = job_paths(a.job_dir)
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub = priv.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    jid = 'J' + now.strftime('%Y%m%d%H%M%S') + secrets.token_hex(3)
+    fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'wb') as fh:
+        fh.write(priv.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    doc = {'want': 'export', 'to': b64e(pub), 'at': now.isoformat(timespec='seconds').replace('+00:00', 'Z'), 'state': 'asked'}
+    json.dump({'job': jid, 'doc': doc}, open(jf, 'w'))
+    print(json.dumps({'job': jid, 'path': 'jobs/' + jid, 'doc': doc}))
+
+
+def png_write(path, payload):
+    """Bytes packed three to a pixel into a plain 8-bit RGB PNG, 512 pixels a row: "LXP1", their length, the bytes."""
+    body = b'LXP1' + struct.pack('>I', len(payload)) + payload
+    w = 512; stride = w * 3; h = max(1, -(-len(body) // stride)); body += bytes(h * stride - len(body))
+    raw = b''.join(b'\0' + body[y * stride:(y + 1) * stride] for y in range(h))
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    with open(path, 'wb') as fh:
+        fh.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
+
+
+def png_bytes(path):
+    """The bytes a page packed three to a pixel into a plain 8-bit RGB PNG (see png() in page.js)."""
+    b = open(path, 'rb').read()
+    if b[:8] != b'\x89PNG\r\n\x1a\n': raise ValueError('not a PNG file')
+    i, idat, w, h = 8, b'', 0, 0
+    while i + 8 <= len(b):
+        n = struct.unpack('>I', b[i:i + 4])[0]; t = b[i + 4:i + 8]; d = b[i + 8:i + 8 + n]; i += 12 + n
+        if t == b'IHDR':
+            w, h, depth, ctype, _, _, inter = struct.unpack('>IIBBBBB', d)
+            if (depth, ctype, inter) != (8, 2, 0): raise ValueError('not the picture the page makes')
+        elif t == b'IDAT': idat += d
+        elif t == b'IEND': break
+    raw = zlib.decompress(idat); stride = w * 3; out = bytearray(); prev = bytearray(stride)
+    for y in range(h):
+        f = raw[y * (stride + 1)]; line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if f == 1:
+            for x in range(3, stride): line[x] = (line[x] + line[x - 3]) & 255
+        elif f == 2:
+            for x in range(stride): line[x] = (line[x] + prev[x]) & 255
+        elif f == 3:
+            for x in range(stride): line[x] = (line[x] + (((line[x - 3] if x >= 3 else 0) + prev[x]) >> 1)) & 255
+        elif f == 4:
+            for x in range(stride):
+                aa = line[x - 3] if x >= 3 else 0; bb = prev[x]; cc = prev[x - 3] if x >= 3 else 0
+                pp = aa + bb - cc; pa, pb, pc = abs(pp - aa), abs(pp - bb), abs(pp - cc)
+                line[x] = (line[x] + (aa if pa <= pb and pa <= pc else bb if pb <= pc else cc)) & 255
+        elif f != 0: raise ValueError('unknown PNG filter')
+        out += line; prev = line
+    if out[:4] != b'LXP1': raise ValueError('this picture holds no export')
+    n = struct.unpack('>I', bytes(out[4:8]))[0]
+    return bytes(out[8:8 + n])
+
+
+def cmd_unpack(a):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization, hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    jf, kf = job_paths(a.job_dir)
+    try:
+        job = json.load(open(jf)); priv = serialization.load_pem_private_key(open(kf, 'rb').read(), None)
+    except Exception: print(json.dumps({'ok': False, 'why': 'the job folder is missing or unreadable: run ask first'})); sys.exit(3)
+    try:
+        sealed = png_bytes(a.png)
+        if sealed[:4] != b'LXE1': raise ValueError('not a sealed export')
+        eph = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), sealed[4:69])
+        salt, iv, ct = sealed[69:85], sealed[85:97], sealed[97:]
+        shared = priv.exchange(ec.ECDH(), eph)
+        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=EXPORT_INFO).derive(shared)
+        plain = gzip.decompress(AESGCM(key).decrypt(iv, ct, job['job'].encode()))
+        bundle = json.loads(plain.decode('utf-8'))
+        if bundle.get('job') != job['job']: raise ValueError('the export answers a different job')
+    except Exception as err:
+        print(json.dumps({'ok': False, 'why': 'the sealed export could not be opened: ' + type(err).__name__ + (': ' + str(err) if isinstance(err, ValueError) else '')})); sys.exit(2)
+    if os.path.isdir(a.export) and any(os.scandir(a.export)):
+        print(json.dumps({'ok': False, 'why': 'the export folder already holds files: unpack into a new folder'})); sys.exit(3)
+    counts = {}
+    for d in bundle.get('docs', []):
+        path = str(d.get('path', '')); parts = path.split('/')
+        if len(parts) != 2 or not all(re.fullmatch(r'[A-Za-z0-9_.~:@+-]{1,200}', x) and x not in ('.', '..') for x in parts): continue
+        if not isinstance(d.get('data'), dict): continue
+        col, did = parts; os.makedirs(os.path.join(a.export, col), exist_ok=True)
+        f = os.path.join(a.export, col, did + '.json')
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh: json.dump({'id': did, 'data': d['data']}, fh, ensure_ascii=False)
+        counts[col] = counts.get(col, 0) + 1
+    out = {'ok': True, 'documents': sum(counts.values()), 'collections': counts, 'asOf': bundle.get('at')}
+    if bundle.get('cut'): out['cut'] = bundle['cut']      # a collection that reached 1000 documents came only in part
+    print(json.dumps(out))
+
+
+def cmd_pack(a):
+    """The documents collect changed (out/changed.json), sealed with the phone key into a picture (out/changes.png) that
+    the run uploads to the page, then names in a job (ASSET_ID: the id the upload gives) for the page to write back.
+    meta/sync goes last, so the taps are marked as brought in only after everything they changed is saved."""
+    key = read_key(os.path.join(a.export, 'meta', 'app.json'))
+    try: manifest = json.load(open(os.path.join(a.out, 'changed.json')))
+    except Exception: print(json.dumps({'ok': False, 'why': 'nothing to pack: run collect first'})); sys.exit(3)
+    ops = []
+    for e in manifest:
+        path = e['collection'] + '/' + e['doc_id']
+        try: data = json.load(open(e['file'], encoding='utf-8'))
+        except Exception: continue
+        op = {'path': path, 'mode': e['mode'], 'data': data}
+        if e['mode'] == 'merge' and e.get('patch_file'):
+            try: op['patch'] = json.load(open(e['patch_file'], encoding='utf-8'))
+            except Exception: pass
+        ops.append(op)
+    ops.sort(key=lambda o: o['path'] == APPLY_ORDER_LAST)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    jid = 'J' + now.strftime('%Y%m%d%H%M%S') + secrets.token_hex(3)
+    plain = gzip.compress(json.dumps({'v': 1, 'job': jid, 'ops': ops}, ensure_ascii=False, separators=(',', ':')).encode(), 9)
+    iv = secrets.token_bytes(12)
+    f = os.path.abspath(os.path.join(a.out, 'changes.png'))
+    png_write(f, b'LXA1' + iv + key.aes.encrypt(iv, plain, jid.encode()))
+    doc = {'want': 'apply', 'asset': 'ASSET_ID', 'at': now.isoformat(timespec='seconds').replace('+00:00', 'Z'), 'state': 'asked'}
+    print(json.dumps({'ok': True, 'ops': len(ops), 'file': f, 'job': jid, 'path': 'jobs/' + jid, 'doc': doc}))
+
+
 def run(cmd, cwd=None, timeout=120, env=None):
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -559,6 +705,10 @@ if __name__ == '__main__':
         sp.add_argument('--export', required=True); sp.add_argument('--key-file', required=True); sp.add_argument('--out', required=(name != 'check'))
         sp.add_argument('--relay', default=RELAY); sp.add_argument('--site', default=SITE)
         sp.add_argument('--repo', default=REPO); sp.add_argument('--via', choices=('github', 'relay', 'both'), default='github')
+    sp = sub.add_parser('ask'); sp.set_defaults(fn=cmd_ask); sp.add_argument('--job-dir', required=True)
+    sp = sub.add_parser('unpack'); sp.set_defaults(fn=cmd_unpack)
+    sp.add_argument('--png', required=True); sp.add_argument('--job-dir', required=True); sp.add_argument('--export', required=True)
+    sp = sub.add_parser('pack'); sp.set_defaults(fn=cmd_pack); sp.add_argument('--out', required=True); sp.add_argument('--export', required=True)
     a = ap.parse_args()
-    a.relay = a.relay.rstrip('/') + '/'; a.site = a.site.rstrip('/') + '/'
+    if hasattr(a, 'relay'): a.relay = a.relay.rstrip('/') + '/'; a.site = a.site.rstrip('/') + '/'
     a.fn(a)

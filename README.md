@@ -5,17 +5,28 @@ its own app: its own icon, no address bar, and it opens with no signal.
 
 Nothing personal is in this repository. The page's words and numbers arrive at run time, sealed.
 
-## Since December 9, 2026: the page in Claude comes first
+## Since December 9, 2026: the page carries its own copy out
 
-That morning the daily runs lost the tool that copied the private database into files, so they could no longer seal
-and send an edition, and the app stayed on Tuesday's. Claude's pages can't send anything out themselves (they can't
-reach other sites), so there is no sturdy way left to carry a copy over. The owner chose to open the page in Claude
-on the phone too: it is always current, and taps there save at once.
+That morning Claude's scheduled runs lost the tool that saved the private database as files, so they could no longer
+seal an edition, and the app stayed on Tuesday's. Claude's pages can't send anything to other sites, but they can save
+a picture, and the run's tools hand pictures over as files. So now the page does the carrying when the run asks:
 
-So the app now keeps two jobs: Health (Bluetooth works here, not inside Claude) and a copy for when there's no signal.
-When its newest edition isn't today's, Today says so and **Open today's page** goes to the page in Claude. Inside
-Claude, an edition that is still missing after 9 AM is said plainly. Check in has a Health card in both places.
-Taps made in the app, ring days included, wait on the device and the relay until a run can bring them in again.
+1. The run makes a one-time key pair (`landing_sync.py ask`) and writes a job into the private database
+   (`jobs/<id>`, want "export", holding the public half).
+2. It opens the page in the Claude app's own browser on the owner's PC. The page sees the job, reads every
+   collection, gzips them, seals them to the run's public key (ECDH P-256, HKDF-SHA256, AES-GCM), packs that into a
+   plain PNG (three bytes to a pixel) and saves it as one of the page's assets. The job then names the picture.
+3. The run reads the picture back as a file (`read_asset`) and `landing_sync.py unpack` opens it into an export
+   folder laid out as before. Only the run's sandbox holds the private half and nothing is printed, so no key ever
+   shows in the run's log.
+4. `collect` and `publish` work as before. What the phone's taps changed goes back the other way: `pack` seals it
+   with the phone key into a picture, the run uploads it, and a job with want "apply" has the page write it,
+   `meta/sync` last and never `meta/app` or `meta/github`.
+
+The page answers only a job asked in the last 20 minutes, one page at a time (a lease), and never in the app. Jobs
+and their pictures are cleared after a day. This needs the PC on at 8:10 AM, which the run already counts on for the
+office log. The app is the main way in: when its newest edition isn't today's it says so (before 9, yesterday's is
+simply early; after 9, plainly, in red) and offers Check now. Check in has a Health card in both places.
 
 ## How it works
 
@@ -55,14 +66,17 @@ Taps made in the app, ring days included, wait on the device and the relay until
   the sealing, reading editions from the `editions` branch, and the relay. `sw.js`, `manifest.json` and the icons make it installable and let it open offline.
   `health.html`, `health.js` and `ring.js` are the Health page (see below); they are written by hand, not built.
 - `tools/build_app.py` — rebuilds `site/index.html` and `site/page.js` from the page's source and stamps a new build.
-- `tools/landing_sync.py` — the agent's side: `collect` brings the phone's taps in, `publish` sends an edition out
-  (to the `editions` branch, or the relay as a fallback).
+- `tools/landing_sync.py` — the agent's side: `ask`, `unpack` and `pack` trade sealed pictures with the page (above),
+  `collect` brings the phone's taps in, `publish` sends an edition out (to the `editions` branch, or the relay as a
+  fallback).
 - `tools/merge_sync.py` — the workflow's side: refreshes the sealed copy. It never sees the key.
 - `.github/workflows/site.yml` — publishes the site on every push, and every half hour refreshes the sealed copy.
 - `tools/test_ring.js`, `tools/test_ring_rule.py`, `tools/test_health.py` (with `tools/mock_ring.js`) — checks for the
   Health page: the ring's messages, the agent's rule for ring taps, and the page itself in a browser with a pretend ring.
 - `tools/test_page.py` — checks the main page in a browser, as the app and as inside Claude: what it says when the
   newest edition isn't today's, and that Check in always has a Health card.
+- `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
+  and the real tool, both ways, including what is refused.
 
 ## Health: the smart ring
 
