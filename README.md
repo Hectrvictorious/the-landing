@@ -5,6 +5,18 @@ its own app: its own icon, no address bar, and it opens with no signal.
 
 Nothing personal is in this repository. The page's words and numbers arrive at run time, sealed.
 
+## Since December 9, 2026: the page in Claude comes first
+
+That morning the daily runs lost the tool that copied the private database into files, so they could no longer seal
+and send an edition, and the app stayed on Tuesday's. Claude's pages can't send anything out themselves (they can't
+reach other sites), so there is no sturdy way left to carry a copy over. The owner chose to open the page in Claude
+on the phone too: it is always current, and taps there save at once.
+
+So the app now keeps two jobs: Health (Bluetooth works here, not inside Claude) and a copy for when there's no signal.
+When its newest edition isn't today's, Today says so and **Open today's page** goes to the page in Claude. Inside
+Claude, an edition that is still missing after 9 AM is said plainly. Check in has a Health card in both places.
+Taps made in the app, ring days included, wait on the device and the relay until a run can bring them in again.
+
 ## How it works
 
 - The page itself is written once and runs in two places: inside Claude, where it reads a private database, and
@@ -49,6 +61,8 @@ Nothing personal is in this repository. The page's words and numbers arrive at r
 - `.github/workflows/site.yml` — publishes the site on every push, and every half hour refreshes the sealed copy.
 - `tools/test_ring.js`, `tools/test_ring_rule.py`, `tools/test_health.py` (with `tools/mock_ring.js`) — checks for the
   Health page: the ring's messages, the agent's rule for ring taps, and the page itself in a browser with a pretend ring.
+- `tools/test_page.py` — checks the main page in a browser, as the app and as inside Claude: what it says when the
+  newest edition isn't today's, and that Check in always has a Health card.
 
 ## Health: the smart ring
 
