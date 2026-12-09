@@ -1,0 +1,188 @@
+/* A pretend COLMI ring, for testing the Health page in a browser with no ring and no Bluetooth.
+   tools/test_health.py loads this before the page's own scripts. It answers the page the way a ring does (the same
+   16-byte messages ring.js reads), invents a plausible few days of heart rate and steps, and stands in for the
+   page's database so what would be sent to Claude can be checked. Options come from window.__MOCK_RING__:
+     name            the ring's Bluetooth name (default R02_A1B2)
+     unsupported     the ring connects but doesn't offer the COLMI channel
+     ignoreContinue  the ring ends each live session after 20 readings, whatever the page says
+     unlinked        the phone isn't linked to The Landing (Health should stay locked)
+     remembered      Chrome already knows this ring (getDevices finds it)
+     watch           Chrome's experimental web features are on (watchAdvertisements works)
+     outOfRange      the ring starts out of range; window.__mockRange(true) brings it back
+   Nothing here is used by the real app. */
+(() => {
+  'use strict';
+  const MODE = window.__MOCK_RING__ || {};
+  const SERVICE = '6e40fff0-b5a3-f393-e0a9-e50e24dcca9e', WRITE = '6e400002-b5a3-f393-e0a9-e50e24dcca9e', NOTIFY = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+  const NAMED = { device_information: '0000180a-0000-1000-8000-00805f9b34fb', battery_service: '0000180f-0000-1000-8000-00805f9b34fb', heart_rate: '0000180d-0000-1000-8000-00805f9b34fb',
+    firmware_revision_string: '00002a26-0000-1000-8000-00805f9b34fb', hardware_revision_string: '00002a27-0000-1000-8000-00805f9b34fb' };
+  const norm = u => NAMED[u] || String(u).toLowerCase();
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const pk = (cmd, data) => { const p = new Uint8Array(16); p[0] = cmd; (data || []).forEach((b, i) => { p[i + 1] = b & 255; }); let s = 0; for (let i = 0; i < 15; i++) s += p[i]; p[15] = s & 255; return p; };
+  const bcd = n => ((Math.floor(n / 10) % 10) << 4) | (n % 10);
+  const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
+  const log = window.__ringLog = [];
+  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, clock: null, continues: 0, starts: 0, stops: 0, finds: 0 };
+
+  /* a made-up day: asleep until 6:30, a walk at 7:30, ordinary the rest; nothing logged after "now" today */
+  const dayStartLocal = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - off); return d; };
+  function heartFor(off) {
+    const now = new Date(), v = [];
+    for (let i = 0; i < 288; i++) {
+      const min = i * 5;
+      if (off === 0 && min > now.getHours() * 60 + now.getMinutes()) { v.push(0); continue; }
+      if (i % 17 === 3) { v.push(0); continue; }                    // the odd missed reading
+      let bpm = min < 390 ? 56 + ((i * 7) % 5) : min >= 450 && min < 490 ? 112 + ((i * 3) % 14) : 68 + ((i * 11) % 15);
+      if (off === 1) bpm += 2;
+      v.push(bpm);
+    }
+    return v;
+  }
+  function stepRowsFor(off) {
+    const now = new Date(), d = dayStartLocal(off), rows = [];
+    const slots = [[30, 900], [31, 1150], [32, 400], [48, 300], [49, 220], [70, 650], [71, 800], [84, 120]];
+    slots.forEach(([slot, steps]) => {
+      if (off === 0 && slot * 15 > now.getHours() * 60 + now.getMinutes()) return;
+      rows.push({ slot: slot, steps: steps - off * 50, meters: Math.round((steps - off * 50) * 0.74), cal: Math.round((steps - off * 50) * 4.1) });
+    });
+    return { d: d, rows: rows };
+  }
+
+  /* ---------- the Bluetooth objects ---------- */
+  class Char extends EventTarget {
+    constructor(uuid, props, text) { super(); this.uuid = uuid; this.properties = props; this.value = null; this.text = text; }
+    async startNotifications() { return this; }
+    async stopNotifications() { return this; }
+    async readValue() { const b = new TextEncoder().encode(this.text || ''); return new DataView(b.buffer); }
+    async writeValueWithoutResponse(v) { const u = new Uint8Array(v.buffer.slice(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)); await wait(3); ring.receive(u); }
+    async writeValueWithResponse(v) { return this.writeValueWithoutResponse(v); }
+    async writeValue(v) { return this.writeValueWithoutResponse(v); }
+  }
+  const tx = new Char(WRITE, { write: true, writeWithoutResponse: true, notify: false });
+  const rx = new Char(NOTIFY, { write: false, writeWithoutResponse: false, notify: true });
+  const service = (uuid, chars) => ({ uuid: uuid, isPrimary: true, async getCharacteristic(c) { const k = norm(c); if (chars[k]) return chars[k]; throw new DOMException('No Characteristics matching UUID found in Service.', 'NotFoundError'); } });
+  const SERVICES = {};
+  if (!MODE.unsupported) SERVICES[SERVICE] = service(SERVICE, { [WRITE]: tx, [NOTIFY]: rx });
+  SERVICES[NAMED.device_information] = service(NAMED.device_information, {
+    [NAMED.firmware_revision_string]: new Char(NAMED.firmware_revision_string, { read: true }, 'RY02_3.00.06_240523'),
+    [NAMED.hardware_revision_string]: new Char(NAMED.hardware_revision_string, { read: true }, 'RY02_V3.0')
+  });
+  let outQ = Promise.resolve();
+  function send(p) {
+    outQ = outQ.then(async () => {
+      await wait(4);
+      if (!device.gatt.connected) return;
+      log.push('in  ' + Array.from(p, b => b.toString(16).padStart(2, '0')).join(' '));
+      rx.value = new DataView(p.buffer);
+      rx.dispatchEvent(new Event('characteristicvaluechanged'));
+    });
+  }
+
+  /* ---------- the ring's side of the conversation ---------- */
+  const live = { kind: 0, left: 0, n: 0, timer: 0 };
+  let noteTimer = 0, stepsToday = 0;
+  function stopAll() { clearInterval(live.timer); live.kind = 0; clearInterval(noteTimer); }
+  function startLive(kind, action) {
+    if (action === 3) { state.continues++; if (!MODE.ignoreContinue && live.kind === kind) live.left = 20; return; }
+    state.starts++;
+    clearInterval(live.timer);
+    live.kind = kind; live.left = 20; live.n = 0;
+    live.timer = setInterval(() => {
+      if (!live.kind || live.left <= 0) { clearInterval(live.timer); live.kind = 0; return; }
+      live.left--; live.n++;
+      if (kind === 1) send(pk(105, [1, 0, live.n <= 3 ? 0 : 70 + (live.n % 7)]));
+      else if (kind === 3) send(pk(105, [3, 0, live.n <= 2 ? 0 : 96 + (live.n % 3)]));
+    }, 250);
+  }
+  const ring = {
+    receive(p) {
+      log.push('out ' + Array.from(p, b => b.toString(16).padStart(2, '0')).join(' '));
+      switch (p[0]) {
+        case 1: state.clock = Array.from(p.slice(1, 8)); send(pk(1)); send(pk(47, [0xf1])); break;
+        case 3: send(pk(3, [64, 0])); send(pk(115, [12, 64, 0])); break;
+        case 22:
+          if (p[1] === 1) send(pk(22, [1, state.settings.enabled ? 1 : 2, state.settings.minutes]));
+          else { state.settings = { enabled: p[2] === 1, minutes: p[3] }; send(pk(22, [2])); }
+          break;
+        case 21: {
+          const want = u32(p, 1);
+          const t = dayStartLocal(0), today = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / 1000;
+          const off = Math.round((today - want) / 86400);
+          if (off < 0 || off > 3) { send(pk(21, [255])); break; }
+          const v = heartFor(off);
+          send(pk(21, [0, 24, 5]));
+          send(pk(21, [1, want & 255, (want >>> 8) & 255, (want >>> 16) & 255, (want >>> 24) & 255].concat(v.slice(0, 9))));
+          for (let k = 2; k < 24; k++) send(pk(21, [k].concat(v.slice(9 + (k - 2) * 13, 9 + (k - 1) * 13).concat(new Array(13).fill(0)).slice(0, 13))));
+          break;
+        }
+        case 67: {
+          const off = p[1];
+          if (off > 3) { send(pk(67, [255])); break; }
+          const x = stepRowsFor(off);
+          if (!x.rows.length) { send(pk(67, [255])); break; }
+          send(pk(67, [0xf0, x.rows.length, 1]));
+          x.rows.forEach((r, i) => {
+            const c = Math.round(r.cal / 10);
+            send(pk(67, [bcd(x.d.getFullYear() % 100), bcd(x.d.getMonth() + 1), bcd(x.d.getDate()), r.slot, i, x.rows.length, c & 255, c >> 8, r.steps & 255, r.steps >> 8, r.meters & 255, r.meters >> 8]));
+          });
+          if (off === 0) stepsToday = x.rows.reduce((a, r) => a + r.steps, 0);
+          break;
+        }
+        case 105: startLive(p[1], p[2]); break;
+        case 106: state.stops++; clearInterval(live.timer); live.kind = 0; send(pk(106)); break;
+        case 80: state.finds++; send(pk(80, [0x55, 0xaa])); break;
+        default: send(pk(p[0] | 128));
+      }
+    }
+  };
+
+  const device = new EventTarget();
+  device.id = 'mock-ring-1';
+  device.name = MODE.name || 'R02_A1B2';
+  let inRange = !MODE.outOfRange;
+  window.__mockRange = v => { inRange = !!v; };
+  window.__watches = 0;
+  if (MODE.watch) {
+    /* a ring in range and not connected says it is there a few times a second */
+    device.watchAdvertisements = async opts => {
+      window.__watches++;
+      const signal = opts && opts.signal;
+      const t = setInterval(() => {
+        if (signal && signal.aborted) { clearInterval(t); return; }
+        if (inRange && !device.gatt.connected) device.dispatchEvent(new Event('advertisementreceived'));
+      }, 300);
+      if (signal) signal.addEventListener('abort', () => clearInterval(t));
+    };
+  }
+  const server = { device: device, connected: true, async getPrimaryService(u) { const s = SERVICES[norm(u)]; if (s) return s; throw new DOMException('No Services matching UUID found in Device.', 'NotFoundError'); } };
+  device.gatt = {
+    connected: false, device: device,
+    async connect() {
+      if (!inRange) { await wait(400); throw new DOMException('Connection failed for unknown reason.', 'NetworkError'); }
+      await wait(40); this.connected = true;
+      clearInterval(noteTimer);
+      noteTimer = setInterval(() => { stepsToday += 3; const m = Math.round(stepsToday * 0.74), k = Math.round(stepsToday * 0.41); send(pk(115, [18, stepsToday >> 16, stepsToday >> 8, stepsToday, k >> 16, k >> 8, k, m >> 16, m >> 8, m])); }, 1500);
+      return server;
+    },
+    disconnect() { if (!this.connected) return; this.connected = false; stopAll(); device.dispatchEvent(new Event('gattserverdisconnected')); }
+  };
+  window.__mockDrop = () => device.gatt.disconnect();
+  window.__mockWalkAway = () => { inRange = false; device.gatt.disconnect(); };
+  window.__btRequests = [];
+  const bt = {
+    async getAvailability() { return true; },
+    async requestDevice(opts) { window.__btRequests.push(JSON.parse(JSON.stringify(opts))); await wait(20); return device; },
+    async getDevices() { return MODE.remembered ? [device] : []; }
+  };
+  Object.defineProperty(navigator, 'bluetooth', { value: bt, configurable: true });
+
+  /* the page's database, standing in for The Landing's sealed channel */
+  const sent = window.__sent = [];
+  const fakeDb = { doc: path => ({ set: async d => { sent.push({ path: path, data: JSON.parse(JSON.stringify(d)) }); } }) };
+  let real = null;
+  Object.defineProperty(window, 'claude', {
+    configurable: true,
+    get() { return { use: async n => (n === 'db' ? (MODE.unlinked ? null : fakeDb) : real && real.use ? real.use(n) : null) }; },
+    set(v) { real = v; }
+  });
+})();

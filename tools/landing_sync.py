@@ -190,9 +190,31 @@ HABIT_MAPS = {'days': {'yes', 'no', ''}, 'miss': {'forgot', 'time', 'energy', 's
 HABIT_UPD = set(HABIT_WORDS) | HABIT_DATES | set(HABIT_MAPS) | {'status', 'updatedAt', 'by'}
 HABIT_NEW = HABIT_UPD | {'area', 'why', 'order'}
 ID_OK = re.compile(r'^[A-Za-z0-9_.~:@+-]{1,80}$')
+# A day of numbers from the smart ring, sent by the phone's Health page as one whole document (ring/<date>). It replaces
+# the day each time it is sent. It is kept in the private page only: editions don't carry it back to the phone,
+# which keeps its own copy.
+RING_KEYS = {'day', 'by', 'at', 'range', 'hr', 'rest', 'low', 'high', 'avg', 'steps', 'meters', 'kcal', 'stepsByHour', 'spot', 'spo2', 'battery', 'fw'}
 
 scalar = lambda v, n=400: v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= n)
 ticks_ok = lambda t: isinstance(t, dict) and len(t) <= 60 and all(isinstance(k, str) and len(k) <= 60 and (v is False or (isinstance(v, str) and len(v) <= 40)) for k, v in t.items())
+
+
+def ring_values(did, d):
+    """Return None when a day of ring numbers is well-formed, or which part isn't."""
+    isnum = lambda v, lo, hi: isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+    nums = lambda v, n, lo, hi: isinstance(v, list) and len(v) <= n and all(isnum(x, lo, hi) for x in v)
+    pairs = lambda v, n, lo, hi: isinstance(v, list) and len(v) <= n and all(isinstance(q, list) and len(q) == 2 and isnum(q[0], 0, 1439) and isnum(q[1], lo, hi) for q in v)
+    if not set(d) <= RING_KEYS: return 'ring fields'
+    if d.get('day') != did or d.get('by') != 'ring': return 'ring day'
+    rules = {
+        'range': lambda v: isnum(v, 1, 60), 'hr': lambda v: nums(v, 1440, 0, 255),
+        'rest': lambda v: isnum(v, 20, 250), 'low': lambda v: isnum(v, 20, 250), 'high': lambda v: isnum(v, 20, 250), 'avg': lambda v: isnum(v, 20, 250),
+        'steps': lambda v: isnum(v, 0, 200000), 'meters': lambda v: isnum(v, 0, 400000), 'kcal': lambda v: isnum(v, 0, 20000),
+        'stepsByHour': lambda v: nums(v, 24, 0, 60000), 'spot': lambda v: pairs(v, 600, 20, 250), 'spo2': lambda v: pairs(v, 48, 50, 100),
+        'battery': lambda v: isnum(v, 0, 100), 'at': lambda v: scalar(v, 40), 'fw': lambda v: scalar(v, 40), 'day': lambda v: True, 'by': lambda v: True,
+    }
+    bad = sorted(k for k, v in d.items() if not rules[k](v))
+    return 'ring ' + bad[0] if bad else None
 
 
 def habit_values(d):
@@ -270,6 +292,10 @@ def check_op(o, docs):
             if exists or not set(d) <= HABIT_NEW or d.get('by') != 'page' or d.get('status') not in ('building', 'paused'): return 'new habit'
             return habit_values(d) if isinstance(d.get('title'), str) and d['title'].strip() else 'new habit values'
         return 'habits cannot be deleted from the phone'
+    if col == 'ring':
+        if not YMD.match(did): return 'ring day'
+        if w != 'set': return 'ring days are only ever sent whole from the phone'
+        return ring_values(did, d)
     if col == 'meta' and did == 'next':
         return None if w == 'set' and set(d) <= {'loopId', 'title', 'forDate', 'pickedAt', 'by'} and all(scalar(v) for v in d.values()) else 'pick'
     return 'that part of the page cannot be changed from the phone'

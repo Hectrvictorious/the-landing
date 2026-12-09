@@ -12,7 +12,7 @@
   const S = {
     db: null, nodb: false, got: false, slow: false, err: null,
     days: [], dayIdx: 0, loops: {}, gotLoops: false, areas: [], areaMap: {}, stars: [], feeds: [], inbox: [], status: null,
-    asks: {}, gotAsks: false, checkins: {}, readings: [], learned: {}, week: null, weekId: '', config: {}, next: null,
+    asks: {}, gotAsks: false, checkins: {}, readings: [], ring: [], learned: {}, week: null, weekId: '', config: {}, next: null,
     view: 'today', openLoops: {}, openAreas: {}, help: {}, dropArm: null,
     multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '',
     habits: {}, gotHabits: false, hEdit: null, hArm: null, hWhy: false,
@@ -1088,6 +1088,36 @@
       (S.readings.length > 5 ? '<div class="row"><button class="link" type="button" data-act="readall">' + (S.readAll ? 'Show the last five' : 'Show all ' + S.readings.length) + '</button></div>' : '') + '</section>';
   }
 
+  /* Health: the smart ring's numbers. In the phone app they come from the Health page on this device (health.html),
+     which this card opens. Inside Claude they come from the days the phone has sent (ring/<date>), newest first. */
+  function ringLine(x) {
+    const b = [];
+    if (x.rest) b.push('resting ' + x.rest);
+    if (x.low && x.high) b.push(x.low + '–' + x.high + ' bpm');
+    if (x.steps) b.push(Number(x.steps).toLocaleString('en-US') + ' steps');
+    if (x.meters) b.push((x.meters / 1609.344).toFixed(1) + ' mi');
+    return b.join(' · ');
+  }
+  const ringDayName = d => (d === todayYMD() ? 'Today' : d === addDays(todayYMD(), -1) ? 'Yesterday' : fShort.format(asDate(d)));
+  function ringBlock() {
+    const head = '<section class="sec" aria-labelledby="ciRg"><h2 class="h" id="ciRg">Health</h2><div class="card">';
+    if (window.LandingApp) {
+      let h = null; try { h = JSON.parse(localStorage.getItem('tl.ring') || 'null'); } catch (e) { h = null; }
+      const days = h && h.days && typeof h.days === 'object' ? h.days : {};
+      const t = todayYMD();
+      const pick = [t, addDays(t, -1)].find(d => days[d] && days[d].sum && ringLine(days[d].sum));
+      const dev = (h && h.device) || {};
+      return head + (pick ? '<p><b>' + esc(ringDayName(pick)) + ':</b> ' + esc(ringLine(days[pick].sum)) + '</p>' +
+          (dev.synced ? '<p class="meta">From ' + esc(dev.name || 'your ring') + ', read ' + esc(fDayTime.format(new Date(dev.synced))) + '.</p>' : '')
+        : '<p>Your ring\'s heart rate, live, with its log of the day and your steps. No ring app needed.</p>') +
+        '<div class="row"><button class="btn primary" type="button" data-act="openhealth">Open Health</button></div></div></section>';
+    }
+    const list = S.ring.filter(x => validYMD(x.day) && ringLine(x)).slice(0, 4);
+    if (!list.length) return '';
+    return head + list.map(x => '<p><b>' + esc(ringDayName(x.day)) + ':</b> ' + esc(ringLine(x)) + '</p>').join('') +
+      '<p class="meta">From your ring, sent by the Health page on your phone.</p></div></section>';
+  }
+
   /* Up to three candidates for tomorrow's one thing: what's due within a week first, then the heaviest. */
   function pickCandidates() {
     const t = todayYMD(); const tom = addDays(t, 1);
@@ -1180,7 +1210,7 @@
       h += '<section class="sec" aria-labelledby="ciU"><h2 class="h" id="ciU">A yes or no · ' + unsure.length + '</h2><p class="meta">Older items that may already be done. One tap each clears the fog.</p><div class="group">' + unsure.slice(0, 3).map(loopRow).join('') + '</div>' +
         (unsure.length > 3 ? '<div class="row"><button class="link" type="button" data-act="nav" data-id="loops">The other ' + (unsure.length - 3) + ' are in Loops</button></div>' : '') + '</section>';
     }
-    h += weekBlock() + readingsBlock() + closeBlock() + dotsBlock() + knowBlock() + feedbackBlock();
+    h += weekBlock() + readingsBlock() + ringBlock() + closeBlock() + dotsBlock() + knowBlock() + feedbackBlock();
     paint(el, h);
   }
 
@@ -1652,6 +1682,7 @@
     askall() { S.askAll = !S.askAll; schedule(); },
     knowall() { S.knowAll = !S.knowAll; schedule(); },
     readall() { S.readAll = !S.readAll; schedule(); },
+    openhealth() { location.href = 'health.html'; },
     lok(id) { if (patchDoc('learned', id, { ok: true, okOn: todayYMD() })) toast('Good. Kept.'); },
     lno(id) { patchDoc('learned', id, { ok: false, okOn: todayYMD(), correction: '' }); },
     fixsave(id) {
@@ -1846,6 +1877,7 @@
     db.collection('asks').limit(400).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { m[x.id] = x; }); S.asks = m; S.gotAsks = true; got(snap); }, () => {});
     db.collection('checkins').orderBy('date', 'desc').limit(14).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { const k = validYMD(x.id) ? x.id : x.date; if (validYMD(k)) m[k] = x; }); S.checkins = m; got(snap); }, () => {});
     db.collection('readings').orderBy('at', 'desc').limit(60).onSnapshot(snap => { S.readings = rows(snap).filter(x => !x.deleted); got(snap); }, () => {});
+    if (!window.LandingApp) db.collection('ring').orderBy('day', 'desc').limit(7).onSnapshot(snap => { S.ring = rows(snap); schedule(); }, () => {});
     db.collection('learned').limit(200).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { m[x.id] = x; }); S.learned = m; got(snap); }, () => {});
     db.collection('habits').limit(200).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { m[x.id] = x; }); S.habits = m; S.gotHabits = true; got(snap); }, () => {});
     S.weekId = mondayOf(todayYMD());

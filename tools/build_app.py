@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build the phone app's shell (site/index.html and site/page.js) from the Landing page's source.
+"""Build the phone app's shell (site/index.html and site/page.js) from the Landing page's source, and stamp the build
+on site/sw.js and site/health.html.
 
 The page is written once and runs in two places: inside Claude (where it talks to a private database) and here,
 as an installable app (where site/app.js gives it the same kind of database on the device). This script takes the
@@ -56,5 +57,10 @@ html = html.replace('<meta name="color-scheme"', head + '\n<meta name="color-sch
 sw = (root / 'site' / 'sw.js').read_text(encoding='utf-8')
 sw2, n = re.subn(r"const BUILD = '[^']*';", "const BUILD = '" + build + "';", sw, count=1)
 if n != 1: sys.exit('could not stamp sw.js')
+# The Health page is written by hand in site/, but it carries the same build, so the phone sees one version of the app.
+health = (root / 'site' / 'health.html').read_text(encoding='utf-8')
+health2, n = re.subn(r'<meta name="landing-build" content="[^"]*">', '<meta name="landing-build" content="' + build + '">', health, count=1)
+if n != 1: sys.exit('could not stamp health.html')
 (root / 'site' / 'sw.js').write_text(sw2, encoding='utf-8')
+(root / 'site' / 'health.html').write_text(health2, encoding='utf-8')
 print('built', build, '| index.html', len(html), '| page.js', len(script))

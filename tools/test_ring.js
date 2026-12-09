@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+/* Checks site/ring.js against messages recorded from real rings, taken from the tests and notes of colmi_r02_client
+   (https://github.com/tahnok/colmi_r02_client, MIT licence). Run: node tools/test_ring.js
+   The ring keeps local time, so these run in a fixed time zone (set below) to give the same answer anywhere. */
+'use strict';
+if (process.env.TZ !== 'America/New_York') {
+  const r = require('child_process').spawnSync(process.execPath, [__filename], { stdio: 'inherit', env: Object.assign({}, process.env, { TZ: 'America/New_York' }) });
+  process.exit(r.status === null ? 1 : r.status);
+}
+const assert = require('assert');
+const Ring = require('../site/ring.js');
+const bytes = s => Uint8Array.from(Buffer.from(s, 'latin1'));
+const same = (a, b) => assert.deepStrictEqual(Array.from(a), Array.from(b));
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log('ok', name); };
+
+t('checksum is the sum of the first fifteen bytes', () => {
+  same(Ring.build.battery(), [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3]);
+  assert(Ring.checksumOk(bytes('\x03@\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00C')));
+  assert(!Ring.checksumOk(bytes('\x03@\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00D')));
+});
+
+t('set time, in the phone\'s local time', () => {
+  // the reference's recorded message for midnight, 1 January 2024
+  same(Ring.build.setTime(new Date(2024, 0, 1, 0, 0, 0)), bytes('\x01$\x01\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00('));
+  // 4:00 UTC that day is 23:00 the evening before in New York
+  same(Ring.build.setTime(new Date('2024-01-01T04:00:00Z')).slice(0, 8), [1, 0x23, 0x12, 0x31, 0x23, 0x00, 0x00, 1]);
+});
+
+t('clock time goes there and back', () => {
+  const d = new Date(2026, 11, 9, 7, 45, 0);
+  assert.strictEqual(Ring.clock(d), Date.UTC(2026, 11, 9, 7, 45, 0));
+  assert.strictEqual(Ring.fromClock(Ring.clock(d)).getTime(), d.getTime());
+  assert.strictEqual(Ring.clock(new Date(2026, 6, 4)) / 1000, Date.UTC(2026, 6, 4) / 1000);   // summer time too
+});
+
+t('what the ring says on its own', () => {
+  // recorded: battery notices that arrived in the middle of other replies
+  assert.deepStrictEqual(Ring.read.note(bytes('s\x0c\x15\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x94')), { kind: 12, battery: { level: 21, charging: false } });
+  assert.deepStrictEqual(Ring.read.note(bytes('s\x0cd\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xe4')), { kind: 12, battery: { level: 100, charging: true } });
+  // the day's running totals: 12,345 steps, 456.7 kcal, 9,012 m
+  const live = Ring.packet(115, [18, 0x00, 0x30, 0x39, 0x00, 0x11, 0xd7, 0x00, 0x23, 0x34]);
+  assert.deepStrictEqual(Ring.read.note(live), { kind: 18, steps: 12345, kcal: 457, meters: 9012 });
+  assert.deepStrictEqual(Ring.read.note(Ring.packet(115, [1])), { kind: 1 });
+  same(Ring.build.find().slice(0, 4), [80, 0x55, 0xaa, 0]);
+});
+
+t('battery', () => {
+  assert.deepStrictEqual(Ring.read.battery(bytes('\x03@\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00C')), { level: 64, charging: false });
+});
+
+t('live reading and live error', () => {
+  const start = Ring.build.liveStart(Ring.LIVE.HEART_RATE);
+  assert.strictEqual(start[0], 105); assert.strictEqual(start[1], 1); assert.strictEqual(start[2], 1); assert.strictEqual(start[15], 105 + 1 + 1);
+  const stop = Ring.build.liveStop(Ring.LIVE.SPO2);
+  assert.strictEqual(stop[0], 106); assert.strictEqual(stop[1], 3); assert.strictEqual(stop[15], 106 + 3);
+  assert.deepStrictEqual(Ring.read.live(bytes('i\x01\x00N\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xb8')), { kind: 1, error: 0, value: 78 });
+  assert.strictEqual(Ring.read.live(bytes('i\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00k')).error, 1);
+});
+
+t('heart-rate logging setting', () => {
+  assert.deepStrictEqual(Ring.read.hrSettings(bytes('\x16\x01\x01<\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00T')), { enabled: true, minutes: 60 });
+  assert.deepStrictEqual(Ring.read.hrSettings(bytes('\x16\x01\x02<\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00U')), { enabled: false, minutes: 60 });
+  same(Ring.build.hrSettingsWrite(true, 10).slice(0, 4), [22, 2, 1, 10]);
+});
+
+t('a day of heart-rate log', () => {
+  const log = [
+    '\x15\x00\x18\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x002', '\x15\x01\x80\xad\xb6f\x00\x00\x00\x00\x00\x00\x00\x00\x00_',
+    '\x15\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x17', '\x15\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x18',
+    '\x15\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x19', '\x15\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1a',
+    '\x15\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1b', '\x15\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1c',
+    '\x15\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1d', '\x15\t\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1e',
+    '\x15\n\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1f', '\x15\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00 ',
+    '\x15\x0c\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00!', '\x15\r\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"',
+    '\x15\x0e\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00#', '\x15\x0f\x00\x00Y\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00}',
+    '\x15\x10\x00k\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x90', '\x15\x11`\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00k\xf1',
+    '\x15\x12\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\'', '\x15\x13\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00P\x00\x00x',
+    '\x15\x14\x00\x00\x00\x00\x00\x00\x00\x00\x00F\x00\x00\x00o', '\x15\x15\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00*',
+    '\x15\x16\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00+', '\x15\x17\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00,'
+  ].map(bytes);
+  log.forEach(p => assert(Ring.checksumOk(p), 'recorded message checksum'));
+  const r = Ring.hrLogReader(); let out = null;
+  log.forEach((p, i) => { const x = r.feed(p); if (i < log.length - 1) assert.strictEqual(x, null); else out = x; });
+  assert(out && out.done && !out.none);
+  assert.strictEqual(out.start, 1723248000);            // 10 Aug 2024, 00:00 on the ring's clock
+  assert.strictEqual(out.range, 5);
+  assert.strictEqual(out.values.length, 288);
+  const nz = []; out.values.forEach((v, i) => { if (v) nz.push([i, v]); });
+  assert.deepStrictEqual(nz, [[180, 89], [192, 107], [204, 96], [216, 107], [240, 80], [252, 70]]);   // same as colmi_r02_client
+  assert.deepStrictEqual(Ring.hrLogReader().feed(bytes('\x15\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x14')), { done: true, none: true });
+  same(Ring.build.hrLog(1723248000).slice(0, 5), [21, 0x80, 0xad, 0xb6, 0x66]);
+});
+
+t('a day of steps', () => {
+  const r = Ring.stepsReader(); let out = null;
+  ['C\xf0\x05\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x009', 'C#\x08\x13\x10\x00\x05\xc8\x000\x00\x1b\x00\x00\x00\xa9',
+    'C#\x08\x13\x14\x01\x05\xb6\x18\xaa\x04i\x03\x00\x00\x83', 'C#\x08\x13\x18\x02\x058\x04\xe1\x00\x95\x00\x00\x00R',
+    'C#\x08\x13\x1c\x03\x05\x05\x02l\x00H\x00\x00\x00`', 'C#\x08\x13L\x04\x05\xef\x01c\x00D\x00\x00\x00m'].map(bytes)
+    .forEach(p => { const x = r.feed(p); if (x) out = x; });
+  assert(out && out.done && out.rows.length === 5);
+  const a = out.rows[0];
+  assert.deepStrictEqual([a.year, a.month, a.day, a.slot, a.cal, a.steps, a.meters], [2023, 8, 13, 16, 2000, 48, 27]);
+  assert.strictEqual(out.rows[1].steps, 1194); assert.strictEqual(out.rows[1].cal, 63260); assert.strictEqual(out.rows[1].meters, 873);
+  assert.strictEqual(a.clock, Date.UTC(2023, 7, 13, 4, 0));
+  assert.strictEqual(Ring.fromClock(a.clock).getHours(), 4);
+  assert.deepStrictEqual(Ring.stepsReader().feed(bytes('C\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00B')), { done: true, none: true, rows: [] });
+  same(Ring.build.steps(2).slice(0, 7), [67, 2, 0x0f, 0x00, 0x5f, 0x01, 0]);
+});
+
+console.log(n + ' checks passed');

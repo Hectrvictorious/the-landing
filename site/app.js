@@ -406,7 +406,7 @@
     build: BUILD,
     status: () => ({ linked: !!K.key, baseAt: BASE ? BASE.asOf : '', waiting: OUT.length, lastOk: SY.lastOk, taps: OPS.length, err: SY.err, canLink: !!(window.crypto && crypto.subtle && window.DecompressionStream) }),
     sync: () => sync(),
-    unlink: () => { wipe(); store.del('key'); K.key = null; K.raw = null; location.reload(); },
+    unlink: () => { wipe(); store.del('key'); store.del('ring'); K.key = null; K.raw = null; location.reload(); },   // the Health page's history goes too
     /* Linking by hand, and moving the link to another browser on the same phone. The link holds the key: it is only
        ever shown to, or handed on by, a device that already has it. */
     link: text => linkFrom(text),

@@ -3,10 +3,12 @@
    notices a new version the next time the app is opened (or comes back to the screen), caches it fresh, takes over,
    and tells open pages. A page reloads only if its own build is different. Nothing ever needs reinstalling.
    data/sync.json (the sealed copy of the latest edition) is network-first with a cached fallback. The newest edition
-   itself comes straight from GitHub (see app.js) and isn't handled here: the device keeps it once it has arrived. */
-const BUILD = '20261205T141814';
+   itself comes straight from GitHub (see app.js) and isn't handled here: the device keeps it once it has arrived.
+   The app has two pages: the main one and Health (health.html). Opening either works with no signal. */
+const BUILD = '20261209T210129';
 const VERSION = 'landing-' + BUILD;
-const SHELL = ['./', './index.html', './app.js', './page.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const SHELL = ['./', './index.html', './app.js', './page.js', './health.html', './health.js', './ring.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const PAGES = { 'health.html': './health.html' };   // every other address in the app opens the main page
 let isUpdate = false;
 const acked = new Set();
 
@@ -59,8 +61,9 @@ self.addEventListener('fetch', e => {
   if (isData) {
     e.respondWith(fetch(req).then(res => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return res; }).catch(() => caches.match(req)));
   } else if (isShell) {
-    const key = req.mode === 'navigate' ? './' : req;
-    e.respondWith(caches.match(key, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => { if (res.ok && req.mode !== 'navigate') { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return res; })).catch(() => caches.match('./')));
+    const page = req.mode === 'navigate' ? (PAGES[url.pathname.split('/').pop()] || './') : null;
+    const key = page || req;
+    e.respondWith(caches.match(key, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => { if (res.ok && req.mode !== 'navigate') { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return res; })).catch(() => caches.match(page || './')));
   } else if (/fonts\.(googleapis|gstatic)\.com/.test(url.hostname)) {
     e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); return res; })));
   }
