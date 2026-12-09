@@ -2,9 +2,9 @@
 """Open the main page in a real browser, as the phone app and as it runs inside Claude, and check what it says when
 the newest edition isn't today's, and that Check in always has a Health card.
 
-Since December 9, 2026 the phone opens the page in Claude, which is always current; the app keeps Health and a copy.
-So: in the app an old copy points to today's page in Claude; inside Claude, before 9 AM an old edition is simply
-early, and after 9 it says plainly that the morning run hasn't written today's.
+The app is the main way in: full screen, current by 9 each morning. Before 9, yesterday's edition is simply early.
+After 9, or when the newest is older than yesterday's, the morning run has missed, and both the app and the page in
+Claude say so plainly; the app offers Check now. Neither ever sends the phone off to the page in Claude.
 
 Needs: pip install playwright, and Chrome or Chromium. Run: python3 tools/test_page.py"""
 import base64, datetime, json, os, sys
@@ -15,7 +15,6 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_health import FAILS, check, chrome, serve  # noqa: E402
 
-LIVE = 'https://claude.ai/artifact/CnwPP3qZ9F9NBQmzL7FcFj'
 ET = ZoneInfo('America/New_York')
 
 
@@ -59,19 +58,27 @@ def main():
         exe = chrome()
         browser = pw.chromium.launch(executable_path=exe, headless=True) if exe else pw.chromium.launch(headless=True)
 
-        # The phone app with a copy from two days ago: it points to today's page in Claude.
-        ctx, page, errors = open_main(browser, base, older, at(10), inside=False)
+        # The phone app with yesterday's copy before 9: simply early, and Check now is there.
+        ctx, page, errors = open_main(browser, base, yday, at(7), inside=False)
         text = notice_text(page)
-        check('This copy is from' in text and "Today's page is in Claude" in text, 'the app says its copy is old (' + text.replace('\n', ' ')[:110] + ')')
-        link = page.locator('#todayTop a', has_text="Open today's page")
-        check(link.count() == 1 and link.get_attribute('href') == LIVE, "the app's notice opens today's page in Claude")
-        check(not errors, 'no errors in the app' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        check("Today's comes before 9 in the morning." in text and "hasn't reached" not in text, 'in the app before 9, yesterday\'s edition is just early')
+        check(page.locator('#todayTop button', has_text='Check now').count() == 1, 'and Check now looks again')
         ctx.close()
+
+        # The phone app after 9 with yesterday's copy, and before 9 with an older one: said plainly, in red.
+        for hour, newest, what in ((10, yday, 'after 9'), (7, older, 'before 9 with a copy from two days ago')):
+            ctx, page, errors = open_main(browser, base, newest, at(hour), inside=False)
+            text = notice_text(page)
+            check("Today's edition hasn't reached this phone yet." in text, f'in the app {what}, a missing edition is said plainly')
+            check(page.locator('#todayTop .notice.bad').count() == 1, 'and it stands out')
+            check(page.locator('a[href*="claude.ai"]').count() == 0, 'the app never sends the phone to the page in Claude')
+            check(not errors, 'no errors in the app' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+            ctx.close()
 
         # Inside Claude, yesterday's edition before 9 AM: simply early.
         ctx, page, errors = open_main(browser, base, yday, at(7), inside=True)
         text = notice_text(page)
-        check("Today's is ready before 9 in the morning." in text and "hasn't been written" not in text, 'inside Claude before 9, an old edition is just early')
+        check("Today's comes before 9 in the morning." in text and "hasn't been written" not in text, 'inside Claude before 9, an old edition is just early')
         ctx.close()
 
         # Inside Claude, yesterday's edition after 9 AM: the morning run missed, said plainly.
@@ -79,14 +86,14 @@ def main():
         text = notice_text(page)
         check("Today's edition hasn't been written yet." in text, 'inside Claude after 9, a missing edition is said plainly')
         check(page.locator('#todayTop .notice.bad').count() == 1, 'and it stands out')
-        check(page.locator('#todayTop a', has_text="Open today's page").count() == 0, 'inside Claude there is no link to itself')
+        check(page.locator('#todayTop button', has_text='Check now').count() == 0, 'inside Claude there is nothing to check')
         check(not errors, 'no errors inside Claude' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
         # Today's edition: no notice at all.
         ctx, page, errors = open_main(browser, base, today.isoformat(), at(10), inside=True)
         text = notice_text(page)
-        check("hasn't been written" not in text and 'ready before 9' not in text and 'This copy is from' not in text, "today's edition carries no notice")
+        check("hasn't been written" not in text and 'before 9' not in text and "hasn't reached" not in text, "today's edition carries no notice")
         ctx.close()
 
         # Check in inside Claude, with no ring days yet: the Health card is still there, and opens Health in the app.

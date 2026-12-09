@@ -982,17 +982,14 @@
   }
 
   const safeAppUrl = u => (/^https:\/\/[a-z0-9.-]+\.github\.io\/[A-Za-z0-9._\/-]*$/.test(String(u || '')) ? String(u) : '');
-  /* Since December 9, 2026 the phone opens this page in Claude, which is always current. The app keeps Health and a
-     copy for when there's no signal; its copy catches up only when Claude can carry one over. */
-  const LIVE_PAGE = 'https://claude.ai/artifact/CnwPP3qZ9F9NBQmzL7FcFj';
-  /* The newest edition here isn't today's. In the app: point to the page in Claude. Inside Claude: before 9 it is
-     simply early; after 9 the morning run has missed, so say so plainly. */
+  /* The newest edition here isn't today's. Before 9 in the morning, yesterday's is simply early; after 9, or when the
+     newest is older than yesterday's, the morning run has missed, so say so plainly. In the app, Check now looks again. */
   function behindNotice(d) {
-    if (window.LandingApp) return '<div class="notice"><p><b>This copy is from ' + esc(d.long || fLong.format(asDate(d.date))) + '.</b> Today\'s page is in Claude, where it\'s always current. Tap things there: taps made here may not reach it.</p>' +
-      '<div class="row"><a class="btn small primary" href="' + LIVE_PAGE + '" target="_blank" rel="noopener">Open today\'s page</a></div></div>';
-    const wd = esc(fWeekday.format(asDate(d.date)));
-    if (clockNow() < 9) return '<p class="notice">This is ' + wd + '\'s edition. Today\'s is ready before 9 in the morning.</p>';
-    return '<div class="notice bad"><p><b>Today\'s edition hasn\'t been written yet.</b> This is ' + wd + '\'s. The morning run should have finished by 9. If it was missed, the 1:10 PM run writes it.</p></div>';
+    const app = !!window.LandingApp, wd = esc(fWeekday.format(asDate(d.date)));
+    const again = app ? '<div class="row"><button class="btn small" type="button" data-act="appsync">Check now</button></div>' : '';
+    if (clockNow() < 9 && d.date >= addDays(todayYMD(), -1)) return '<div class="notice"><p>This is ' + wd + '\'s edition. Today\'s comes before 9 in the morning.</p>' + again + '</div>';
+    return '<div class="notice bad"><p><b>Today\'s edition hasn\'t ' + (app ? 'reached this phone' : 'been written') + ' yet.</b> This is ' + esc(d.long || fLong.format(asDate(d.date))) + '\'s. ' +
+      'The morning run should have ' + (app ? 'sent it' : 'finished') + ' by 9. If it was missed, the 1:10 PM run ' + (app ? 'sends' : 'writes') + ' it.</p>' + again + '</div>';
   }
   /* When copying isn't allowed where the page is running, show the link so it can be copied by hand. */
   function linkField(link) { return S.showLink ? '<div class="linkbox"><input type="text" class="link-out" readonly value="' + esc(link) + '" aria-label="The link"></div><p class="meta">Press and hold the link, choose Select all, then Copy.</p>' : ''; }
@@ -1026,8 +1023,8 @@
         '<p>' + (st.linked ? 'Linked. ' + (when ? 'The newest edition here arrived ' + esc(when) + '.' : 'No edition has arrived yet. The next one comes before 9 in the morning.') : 'Not linked yet.') +
         (st.waiting ? ' ' + st.waiting + ' tap' + (st.waiting === 1 ? ' is' : 's are') + ' waiting to go out. They\'re saved here and will send by themselves.' : st.linked ? ' Everything you\'ve tapped has been sent.' : '') + '</p>' +
         (st.err ? '<p class="notice bad">' + esc(st.err) + '</p>' : '') +
-        '<p class="meta">The page in Claude is the one that\'s always current. This copy catches up only when Claude can carry one over, and taps made here may not reach it.</p>' +
-        '<div class="row"><a class="btn small primary" href="' + LIVE_PAGE + '" target="_blank" rel="noopener">Open today\'s page</a><button class="btn small" type="button" data-act="appsync">Check for updates</button>' +
+        '<p class="meta">Your taps are saved on this device first, then sent sealed. The page in Claude catches up each morning.</p>' +
+        '<div class="row"><button class="btn small" type="button" data-act="appsync">Check for updates</button>' +
         (st.linked ? '<button class="btn small quiet" type="button" data-act="appunlink">' + (S.unlinkArm ? 'Tap again to unlink' : 'Unlink this device') + '</button>' : '') + '</div>' +
         (st.linked && A.joinLink ? '<p class="meta">Want this in a different browser on this phone?</p><div class="row">' + chromeHop(A, 'btn small') +
           '<button class="btn small" type="button" data-act="appcopy">Copy the link</button></div>' + linkField(A.joinLink()) : '') +
@@ -1041,7 +1038,7 @@
       '<div class="row"><a class="btn primary" href="' + esc(url + '#join=' + app.key) + '" target="_blank" rel="noopener">Open the phone app</a>' +
       '<button class="btn small" type="button" data-act="copylink">Copy the link</button></div>' + linkField(url + '#join=' + app.key) +
       '<p class="meta">The button opens in your phone\'s default browser. If that isn\'t the one you want the app in, tap Copy the link, open the app in the browser you do want, and paste it into the box there.</p>' +
-      '<p class="meta">Use this page in Claude on your phone too: it is always current. The app is where Health lives, and its copy of the day catches up only when Claude can carry one over.</p>' +
+      '<p class="meta">The app and this page trade notes once a day, with the morning edition: what you tap in one shows in the other the next morning.</p>' +
       '<p class="meta">That button carries this page\'s key. Only use it on your own devices, and don\'t forward the link it opens.</p></div></section>';
   }
 
@@ -1766,7 +1763,7 @@
       const text = ('About "' + meta.title + '" on ' + (VIEW_NAME[meta.view] || meta.view) + ': ' + words).slice(0, 4000);
       addInbox({ kind: 'capture', text, value: meta.subject || '', ref: 'note/' + key }).then(() => {
         if (ta) ta.value = ''; S.n2c = ''; render();
-        toast(window.LandingApp ? 'Saved here, but it may not reach Claude. Send notes from the page in Claude.' : 'Sent. Claude reads it at the next pass, about 8:10 or 1:10, and answers right here.');
+        toast(window.LandingApp ? 'Sent. Claude reads it at the next pass, and the answer shows here.' : 'Sent. Claude reads it at the next pass, about 8:10 or 1:10, and answers right here.');
       }).catch(saveFail);
     },
     n2cseen(id) {
@@ -1869,6 +1866,198 @@
   }
   const rows = snap => snap.docs.map(d => Object.assign({ id: d.id }, d.data() || {}));
 
+  /* ---------- carrying the page for the morning run (since December 9, 2026) ----------
+     Claude's scheduled runs lost the tool that saved this page's database as files, and a run must never read the
+     keys into its own log. So the run asks this page, with a document in jobs/, and the page does the carrying:
+     - want "export": every collection below, gzipped and sealed to the run's one-time public key (ECDH P-256, then
+       HKDF-SHA256 and AES-GCM), so only that run's sandbox can open it, and saved as a picture (a plain PNG holding
+       three bytes to a pixel), because the run's tools hand pictures over as files. The job then names the picture.
+     - want "apply": the documents the phone's taps changed, sealed by the run with the phone key, in a picture the
+       run uploaded. They are written one at a time, meta/sync last, so taps count as brought in only once saved.
+     Only inside Claude (never in the app), only for a job asked in the last 20 minutes, one page at a time (a lease).
+     tools/landing_sync.py (ask, unpack, pack) is the run's side. Jobs and their pictures are cleared after a day. */
+  const CARRY = ['areas', 'stars', 'loops', 'days', 'feeds', 'inbox', 'asks', 'learned', 'checkins', 'readings', 'weeks', 'habits', 'ring', 'meta'];
+  const CARRY_FRESH = 20 * 60000, CARRY_KEEP = 24 * 3600000, SEG = /^[A-Za-z0-9_.~:@+-]{1,200}$/;
+  const utf8 = s => new TextEncoder().encode(s);
+  function b64u(u8) {
+    let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function unb64u(s) {
+    s = String(s || ''); const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4));
+    const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u;
+  }
+  async function squeeze(u8, how, back) {
+    const st = new Blob([u8]).stream().pipeThrough(back ? new DecompressionStream(how) : new CompressionStream(how));
+    return new Uint8Array(await new Response(st).arrayBuffer());
+  }
+  const CRC = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+  /* A picture that holds bytes: "LXP1", their length, then the bytes, three to a pixel, 512 pixels a row. */
+  async function toPicture(bytes) {
+    const W = 512, row = W * 3, body = new Uint8Array(8 + bytes.length);
+    body.set(utf8('LXP1')); new DataView(body.buffer).setUint32(4, bytes.length); body.set(bytes, 8);
+    const H = Math.ceil(body.length / row), raw = new Uint8Array(H * (row + 1));
+    for (let y = 0; y < H; y++) raw.set(body.subarray(y * row, (y + 1) * row), y * (row + 1) + 1);
+    const chunk = (type, data) => {
+      const c = new Uint8Array(12 + data.length), v = new DataView(c.buffer);
+      v.setUint32(0, data.length); c.set(utf8(type), 4); c.set(data, 8); v.setUint32(8 + data.length, crc32(c.subarray(4, 8 + data.length)));
+      return c;
+    };
+    const head = new Uint8Array(13), hv = new DataView(head.buffer); hv.setUint32(0, W); hv.setUint32(4, H); head[8] = 8; head[9] = 2;
+    return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', await squeeze(raw, 'deflate')), chunk('IEND', new Uint8Array(0))], { type: 'image/png' });
+  }
+  function pictureBytes(rgb) {
+    if (String.fromCharCode(rgb[0], rgb[1], rgb[2], rgb[3]) !== 'LXP1') throw new Error('the picture holds nothing from the run');
+    const n = new DataView(rgb.buffer, rgb.byteOffset, rgb.byteLength).getUint32(4);
+    if (8 + n > rgb.length) throw new Error('the picture is cut short');
+    return rgb.slice(8, 8 + n);
+  }
+  async function pngPixels(buf) {
+    const u8 = new Uint8Array(buf), v = new DataView(u8.buffer);
+    if (u8.length < 8 || u8[0] !== 137 || u8[1] !== 80 || u8[2] !== 78 || u8[3] !== 71) throw new Error('not a picture');
+    let i = 8, W = 0, H = 0; const idat = [];
+    while (i + 12 <= u8.length) {
+      const n = v.getUint32(i), t = String.fromCharCode(u8[i + 4], u8[i + 5], u8[i + 6], u8[i + 7]);
+      if (t === 'IHDR') { W = v.getUint32(i + 8); H = v.getUint32(i + 12); if (u8[i + 16] !== 8 || u8[i + 17] !== 2 || u8[i + 20] !== 0) throw new Error('not the kind of picture the run makes'); }
+      else if (t === 'IDAT') idat.push(u8.subarray(i + 8, i + 8 + n));
+      else if (t === 'IEND') break;
+      i += 12 + n;
+    }
+    const raw = await squeeze(new Uint8Array(await new Blob(idat).arrayBuffer()), 'deflate', true);
+    const row = W * 3, out = new Uint8Array(row * H);
+    for (let y = 0; y < H; y++) {
+      const f = raw[y * (row + 1)], s = y * (row + 1) + 1, o = y * row;
+      if (f > 4) throw new Error('unknown picture filter');
+      for (let x = 0; x < row; x++) {
+        const a = x >= 3 ? out[o + x - 3] : 0, b = y ? out[o - row + x] : 0, c = x >= 3 && y ? out[o - row + x - 3] : 0;
+        let p = 0;
+        if (f === 1) p = a; else if (f === 2) p = b; else if (f === 3) p = (a + b) >> 1;
+        else if (f === 4) { const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c); p = pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+        out[o + x] = (raw[s + x] + p) & 255;
+      }
+    }
+    return out;
+  }
+  function imagePixels(url) {
+    return new Promise((ok, no) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+          const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+          const px = g.getImageData(0, 0, c.width, c.height).data, out = new Uint8Array(c.width * c.height * 3);
+          for (let i = 0, j = 0; i < px.length; i += 4) { out[j++] = px[i]; out[j++] = px[i + 1]; out[j++] = px[i + 2]; }
+          ok(out);
+        } catch (e) { no(e); }
+      };
+      img.onerror = () => no(new Error('the picture could not be loaded'));
+      img.src = url;
+    });
+  }
+  async function readPicture(id) {
+    const url = '/_blob/' + encodeURIComponent(id);
+    try {
+      const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok) throw new Error('answered ' + r.status);
+      return pictureBytes(await pngPixels(await r.arrayBuffer()));
+    } catch (e) { return pictureBytes(await imagePixels(url)); }   // where this frame may not fetch, a picture still loads
+  }
+  async function sealForRun(to, jobId, plain) {
+    const sub = crypto.subtle, curve = { name: 'ECDH', namedCurve: 'P-256' };
+    let theirs;
+    try { theirs = await sub.importKey('raw', unb64u(to), curve, false, []); } catch (e) { throw new Error('the key in the job could not be read'); }
+    const mine = await sub.generateKey(curve, true, ['deriveBits']);
+    const hk = await sub.importKey('raw', await sub.deriveBits({ name: 'ECDH', public: theirs }, mine.privateKey, 256), 'HKDF', false, ['deriveKey']);
+    const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await sub.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: utf8('the-landing export v1') }, hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const ct = new Uint8Array(await sub.encrypt({ name: 'AES-GCM', iv, additionalData: utf8(jobId) }, key, plain));
+    const out = new Uint8Array(97 + ct.length);
+    out.set(utf8('LXE1')); out.set(new Uint8Array(await sub.exportKey('raw', mine.publicKey)), 4); out.set(salt, 69); out.set(iv, 85); out.set(ct, 97);
+    return out;
+  }
+  async function carryExport(db, assets, id, job) {
+    if (!assets) throw new Error('this view cannot save files');
+    if (typeof job.to !== 'string' || job.to.length > 200) throw new Error('the job has no key to seal to');
+    const docs = [], cut = [];
+    for (const col of CARRY) {
+      let snap = await db.collection(col).limit(1000).get();
+      if (snap.metadata && snap.metadata.fromCache) { await new Promise(r => setTimeout(r, 1500)); snap = await db.collection(col).limit(1000).get(); }
+      if (snap.metadata && snap.metadata.fromCache) throw new Error(col + ' could not be read in full');
+      if (snap.size >= 1000) cut.push(col);
+      snap.docs.forEach(d => { if (d.exists) docs.push({ path: col + '/' + d.id, id: d.id, data: d.data() }); });
+    }
+    const bundle = { v: 1, job: id, at: new Date().toISOString(), docs, cut };
+    const sealed = await sealForRun(job.to, id, await squeeze(utf8(JSON.stringify(bundle)), 'gzip'));
+    const up = await assets.upload(await toPicture(sealed));
+    return { asset: up.id, docs: docs.length, bytes: sealed.length, cut };
+  }
+  async function carryApply(db, assets, id, job) {
+    const app = await db.doc('meta/app').get(), raw = app.exists && (app.data() || {}).key;
+    if (!raw) throw new Error('the phone key is missing');
+    const key = await crypto.subtle.importKey('raw', unb64u(raw), 'AES-GCM', false, ['decrypt']);
+    const box = await readPicture(String(job.asset || ''));
+    if (box.length < 17 || String.fromCharCode(box[0], box[1], box[2], box[3]) !== 'LXA1') throw new Error('the picture holds no changes');
+    let plain;
+    try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.subarray(4, 16), additionalData: utf8(id) }, key, box.subarray(16)); }
+    catch (e) { throw new Error('the changes could not be opened with the phone key'); }
+    const bundle = JSON.parse(new TextDecoder().decode(await squeeze(new Uint8Array(plain), 'gzip', true)));
+    if (!bundle || bundle.job !== id || !Array.isArray(bundle.ops)) throw new Error('the changes answer a different job');
+    const ops = bundle.ops.slice().sort((a, b) => ((a && a.path) === 'meta/sync') - ((b && b.path) === 'meta/sync'));
+    let saved = 0; const skipped = [];
+    for (const op of ops) {
+      const p = String((op && op.path) || ''), parts = p.split('/');
+      const fine = parts.length === 2 && parts.every(x => SEG.test(x) && x !== '.' && x !== '..') && CARRY.includes(parts[0]) && p !== 'meta/app' && p !== 'meta/github';
+      if (!fine || !op.data || typeof op.data !== 'object' || Array.isArray(op.data)) { skipped.push(p.slice(0, 80)); continue; }
+      const ref = db.doc(p);
+      if (op.mode === 'merge' && op.patch && typeof op.patch === 'object' && !Array.isArray(op.patch)) {
+        const now = await ref.get();   // changed since the export? keep that, and put the tapped fields in whole
+        await ref.set(now.exists ? Object.assign({}, now.data(), op.patch) : op.data);
+      } else await ref.set(op.data);   // "set", and "delete", whose data marks the document deleted so every view hides it
+      saved++;
+    }
+    if (assets) assets.delete(String(job.asset)).catch(() => {});
+    return { saved, skipped };
+  }
+  async function carryTidy(db, assets) {
+    const snap = await db.collection('jobs').where('at', '<', new Date(Date.now() - CARRY_KEEP).toISOString()).limit(50).get();
+    for (const d of snap.docs) {
+      const j = d.data() || {}, a = j.want === 'export' ? j.result && j.result.asset : j.asset;
+      if (a && assets) await assets.delete(String(a)).catch(() => {});
+      await db.doc('jobs/' + d.id).delete().catch(() => {});
+    }
+  }
+  async function carryJob(db, assets, id, j, holder) {
+    if (!(Date.now() - Date.parse(j.at || '') < CARRY_FRESH) || (j.want !== 'export' && j.want !== 'apply')) return;
+    const ref = db.doc('jobs/' + id);
+    const lease = await ref.acquire({ holder, ttlMs: 180000 });
+    if (!lease || !lease.acquired) return;
+    const s = await ref.get(), cur = s.exists ? s.data() : null;
+    if (!cur || cur.state !== 'asked') return;
+    await ref.update({ state: 'working', startedAt: new Date().toISOString() });
+    let end;
+    try {
+      end = { state: 'done', doneAt: new Date().toISOString(), result: cur.want === 'export' ? await carryExport(db, assets, id, cur) : await carryApply(db, assets, id, cur) };
+    } catch (e) {
+      end = { state: 'failed', doneAt: new Date().toISOString(), why: String((e && (e.message || e.code)) || 'unknown').slice(0, 300) };
+    }
+    await ref.update(end);
+    console.info('The Landing: job', id, end.state, end.why || '');
+    carryTidy(db, assets).catch(() => {});
+  }
+  async function carrier(db) {
+    let assets = null;
+    try { assets = await window.claude.use('assets'); } catch (e) { assets = null; }
+    const holder = 'page-' + Math.random().toString(36).slice(2, 10), busy = new Set();
+    db.collection('jobs').where('state', '==', 'asked').onSnapshot(snap => {
+      snap.docs.forEach(d => {
+        if (busy.has(d.id)) return;
+        busy.add(d.id);
+        carryJob(db, assets, d.id, d.data() || {}, holder).catch(e => console.warn('The Landing: job', d.id, (e && (e.code || e.message)) || e)).then(() => busy.delete(d.id));
+      });
+    }, () => {});
+  }
+
   async function boot() {
     const v = location.hash.replace('#', ''); if (isView(v)) S.view = v;
     render();
@@ -1904,6 +2093,7 @@
     db.doc('meta/prefs').onSnapshot(s => { S.prefs = (s.exists && s.data()) || {}; schedule(); }, () => {});
     db.doc('meta/notes').onSnapshot(s => { S.notes = (s.exists && s.data()) || {}; schedule(); }, () => {});
     if (!window.LandingApp) db.doc('meta/app').onSnapshot(s => { S.appInfo = s.exists ? s.data() : null; schedule(); }, () => {});
+    if (!window.LandingApp) carrier(db).catch(() => {});
   }
   window.addEventListener('landing-sync', schedule);
   setInterval(() => { if (!document.hidden) schedule(); }, 60000);
