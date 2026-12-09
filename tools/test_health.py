@@ -101,11 +101,17 @@ def main():
         # ---------- a ring that speaks the language ----------
         ctx, page, errors = open_page(browser, base, {})
         check(page.inner_text('#what') == 'Not connected', 'starts not connected')
+        try: page.wait_for_selector('#prepSec', state='visible', timeout=5000)
+        except Exception: pass
+        prep = (page.text_content('#prepSec') or '') if page.is_visible('#prepSec') else ''
+        check('Before you connect' in prep and 'charger' in prep and 'Forget' in prep and 'QRing' in prep, 'a phone that has never connected a ring shows Before you connect')
         page.click('#bConnect')
         page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
         check(True, 'connects, reads the logs and goes live by itself')
         req = page.evaluate('window.__btRequests[0]')
         check(any(f.get('services') == ['6e40fff0-b5a3-f393-e0a9-e50e24dcca9e'] for f in req.get('filters', [])), 'the Bluetooth chooser looks for the COLMI channel')
+        check(any(f.get('namePrefix') and 'COLMI Ring 2'.startswith(f['namePrefix']) for f in req.get('filters', [])), 'the chooser lists a ring named "COLMI Ring 2"')
+        check(page.is_hidden('#prepSec'), 'Before you connect goes away once the ring is connected')
         page.wait_for_timeout(1500)
         st = page.evaluate('window.LandingHealth.state()')
         checks = st['checks']
@@ -189,6 +195,33 @@ def main():
             page.emulate_media(color_scheme='dark')
             page.wait_for_timeout(300)
             page.screenshot(path=os.path.join(a.shots, 'health-dark.png'), full_page=True)
+        ctx.close()
+
+        # ---------- a COLMI Ring 2: its own name, the same language ----------
+        ctx, page, errors = open_page(browser, base, {'name': 'COLMI Ring 2'})
+        page.click('#bConnect')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
+        page.wait_for_timeout(800)
+        checks = page.evaluate('window.LandingHealth.state().checks')
+        check(all(checks.get(k) is True for k in ('found', 'channel', 'clock', 'battery', 'setting', 'logs', 'live')), 'a COLMI Ring 2 passes every first-connection check')
+        check(page.text_content('#ringName') == 'COLMI Ring 2', 'and the page calls it by its name')
+        check(not errors, 'no errors with a COLMI Ring 2' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- a ring Chrome can't see (asleep, or paired in the phone's Bluetooth settings) ----------
+        ctx, page, errors = open_page(browser, base, {'noneFound': True})
+        page.click('#bConnect')
+        page.wait_for_function("() => /Before you connect/.test(document.getElementById('say').textContent)", timeout=8000)
+        check(page.is_visible('#prepSec'), 'when no ring is picked, it points to the steps under Before you connect')
+        page.evaluate("localStorage.setItem('tl.ring', JSON.stringify({ v: 1, days: {}, device: { id: 'mock-ring-1', name: 'COLMI Ring 2', ok: 1 } }))")
+        page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        check(page.is_hidden('#prepSec'), 'a phone whose ring has connected before skips Before you connect')
+        page.click('#bConnect')
+        page.wait_for_function("() => /Before you connect/.test(document.getElementById('say').textContent)", timeout=8000)
+        check(page.is_visible('#prepSec'), 'and shows it again when the ring is not in the list')
+        check(not errors, 'no errors when no ring is picked' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        if a.shots:
+            page.screenshot(path=os.path.join(a.shots, 'health-not-found.png'), full_page=True)
         ctx.close()
 
         # ---------- a ring that ends live sessions early ----------
