@@ -2,8 +2,8 @@
 
    This page talks to a COLMI smart ring over Bluetooth, straight from Chrome, with no app of the ring maker's.
    It shows the heart rate live, reads the ring's own logs (heart rate through the day, steps by the quarter hour),
-   keeps 30 days of them on this phone, and sends each day's numbers to Claude as a sealed tap, the same way every
-   other tap on The Landing travels (app.js). If this phone isn't linked to The Landing, the numbers stay here.
+   keeps 30 days of them on this phone, and sends each finished day's numbers to Claude as a sealed tap, the same way
+   every other tap on The Landing travels (app.js).
 
    It opens only on a device linked to The Landing (the owner's own phone and computer): anywhere else it shows a
    short notice and never touches Bluetooth. Where Chrome allows it (its experimental web features turned on), it
@@ -20,7 +20,6 @@
   const LIVE_LIMIT = 15 * 60000;   // a live session pauses itself after this long, to spare the ring's battery
   const QUIET = 6000;              // no word from the ring this long while live: ask again
   const NUDGE = 10000;             // while live, remind the ring to keep measuring this often
-  const SEND_EVERY = 2 * 3600e3;   // today's numbers go to Claude at most this often (finished days go once)
   const SVG = 'http://www.w3.org/2000/svg';
 
   /* ---------- small helpers ---------- */
@@ -43,7 +42,6 @@
   const comma = n => Math.round(n).toLocaleString('en-US');
   const toMiles = m => m / 1609.344;
   const sum = a => a.reduce((x, y) => x + (y || 0), 0);
-  const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
   /* a heart rate the page believes: the ring's sensor can glitch, and a glitch must not stand in for a reading */
   const plausible = v => v >= 25 && v <= 230;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -348,7 +346,7 @@
     out.rows.forEach(row => {
       const d = R.fromClock(row.clock); const s = ymd(d); const h = d.getHours();
       const x = rec(s);
-      if (!fresh[s]) { fresh[s] = 1; x.steps = new Array(24).fill(0); x.meters = new Array(24).fill(0); x.kcal = new Array(24).fill(0); }
+      if (!fresh[s]) { fresh[s] = 1; x.steps = new Array(24).fill(0); x.meters = new Array(24).fill(0); x.kcal = new Array(24).fill(0); x.read = Date.now(); }
       x.steps[h] += row.steps; x.meters[h] += row.meters; x.kcal[h] = Math.round((x.kcal[h] + row.cal / 1000) * 10) / 10;
     });
     return true;
@@ -487,13 +485,15 @@
     if (Array.isArray(x.steps)) d.stepsByHour = x.steps.slice(0, 24);
     if (x.spot && x.spot.length) d.spot = x.spot.slice(-96);
     if (x.spo2 && x.spo2.length) d.spo2 = x.spo2.slice(-24);
-    if (s === todayS() && S.battery) d.battery = S.battery.level;
     if (H.device.fw) d.fw = String(H.device.fw).slice(0, 40);
     while (JSON.stringify(d).length > 8500 && d.spot && d.spot.length > 4) d.spot = d.spot.filter((_, i) => i % 2 === 0);
     return d;
   }
+  /* Each finished day goes to Claude once: the first time this page has read the ring's whole log for it (a reading
+     after the day was over), or, for a day too old to be read again on its own, with what this phone has. Today's
+     numbers stay here until tomorrow. Once is all the Landing run can do: it saves a new day, but can't replace one. */
   let sending = false;
-  async function send(force) {
+  async function send() {
     if (sending || S.locked) return;
     sending = true;
     try {
@@ -501,19 +501,16 @@
       S.claude = db ? 'linked' : 'unlinked';
       if (!db) return;
       const t = todayS();
-      for (const s of Object.keys(H.days).sort().slice(-KEEP_DAYS)) {
-        if (s > t) continue;
+      for (const s of Object.keys(H.days).sort()) {
+        if (s >= t || H.sent[s] || s < addDays(t, -14)) continue;
+        const whole = (H.days[s].read || 0) >= dateOf(addDays(s, 1)).getTime();
+        if (!whole && s >= addDays(t, -2)) continue;       // the next connection reads the rest of that day
         const d = docFor(s); if (!d) continue;
-        const h = hash(JSON.stringify(Object.assign({}, d, { at: '', battery: 0 })));
-        const last = H.sent[s];
-        if (last && last.h === h) continue;
-        if (s === t && last && !force && Date.now() - last.at < SEND_EVERY) continue;
-        if (s < addDays(t, -14)) continue;            // older than the agent will take
         await db.doc('ring/' + s).set(d);
-        H.sent[s] = { h: h, at: Date.now() };
+        H.sent[s] = { at: Date.now() };
       }
       save(true);
-    } catch (e) { /* the db keeps what it could; next time */ }
+    } catch (e) { /* what was sent is marked; the rest goes next time */ }
     finally { sending = false; renderClaude(); }
   }
 
@@ -646,7 +643,7 @@
     const sent = Object.keys(H.sent).map(k => H.sent[k].at).sort((a, b) => b - a)[0];
     $('claudeNote').textContent = S.claude === 'unlinked'
       ? 'This phone isn\'t linked to The Landing yet, so the ring\'s numbers stay on this phone. Open The Landing here and link this phone to send them to Claude.'
-      : 'Each day\'s numbers go to Claude, sealed, with the rest of The Landing: the heart-rate log, resting heart rate, steps, and any live or blood oxygen readings. ' + (sent ? 'Last sent ' + whenText(sent) + '.' : 'Nothing sent yet.');
+      : 'Each day\'s numbers go to Claude once the day is over, sealed like the rest of The Landing: the heart-rate log, resting heart rate, steps, and any live or blood oxygen readings. Today\'s go tomorrow. ' + (sent ? 'Last sent ' + whenText(sent) + '.' : 'Nothing sent yet.');
   }
 
   function renderDetails() {

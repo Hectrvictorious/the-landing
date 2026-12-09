@@ -145,6 +145,8 @@ def main():
         page.wait_for_function('() => window.__sent.length > 0', timeout=8000)
         sent = page.evaluate('window.__sent')
         check(all(s['path'].startswith('ring/') for s in sent), 'only ring/<date> documents are sent (' + str(len(sent)) + ')')
+        check(not any(s['path'] == 'ring/' + t for s in sent), "today's numbers stay on the phone until the day is over")
+        check(len(set(s['path'] for s in sent)) == len(sent), 'each finished day is sent once')
         for s in sent:
             did = s['path'].split('/')[1]
             why = landing_sync.check_op({'id': 'testtesttest', 'ts': int(__import__('time').time() * 1000), 'w': 'set', 'p': s['path'], 'd': s['data']}, {})
@@ -181,6 +183,7 @@ def main():
         page.wait_for_function("() => window.LandingHealth.state().state === 'ready'", timeout=15000)
         check(True, 'reconnects by itself after the ring drops the connection')
         check(not page.locator('#details').inner_text() == '', 'ring details are filled in')
+        check(page.evaluate('window.__sent.length') == n_sent, 'nothing is sent twice, however often the page reads the ring (' + str(page.evaluate('window.__sent.length')) + ')')
         copied = page.evaluate("(() => { document.getElementById('bCopy').click(); return true; })()")
         page.wait_for_timeout(300)
         check(copied, 'copying the details works without an error')
