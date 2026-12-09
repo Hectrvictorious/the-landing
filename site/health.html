@@ -7,7 +7,7 @@
 <meta name="description" content="Heart rate, steps and blood oxygen from your ring, live.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261209T222010">
+<meta name="landing-build" content="20261209T225305">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -186,6 +186,15 @@ p { margin: 0; }
       <button class="btn quiet" type="button" id="bFind" hidden>Find my ring</button>
     </div>
     <button class="link" type="button" id="bAll" hidden>Ring not in the list? Show every nearby device</button>
+  </section>
+
+  <section class="sec" id="prepSec" aria-labelledby="prepH" hidden>
+    <h2 class="h" id="prepH">Before you connect</h2>
+    <div class="checks">
+      <div class="ck"><b>1</b><span>Charge the ring for a few minutes. A new ring stays asleep until it has been on its charger.</span></div>
+      <div class="ck"><b>2</b><span>If it was ever set up in the QRing app, close QRing, then in this phone's Bluetooth settings tap the ring and choose Forget. While it's paired there, the phone holds on to it and Chrome can't see it.</span></div>
+      <div class="ck"><b>3</b><span>Tap Connect your ring, and allow Nearby devices if Chrome asks. Pick your ring from the list, for example "COLMI Ring 2", or "R02_" and four more letters.</span></div>
+    </div>
   </section>
 
   <div class="notice bad" id="noBt" hidden></div>

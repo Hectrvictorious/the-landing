@@ -82,6 +82,11 @@ Internet or Firefox, and not inside Claude's artifact frame, which is why this p
   the log), low, high and average, steps, distance, and any live or blood oxygen readings. Today's goes at most every
   two hours; a finished day goes once. Editions don't carry these back to the phone, which has its own copy.
   `landing_sync.py` takes in `ring/<date>` only as a whole day with known fields and sensible numbers.
+- The COLMI Ring 2 names itself "COLMI Ring 2" (not R02_ and four letters) and speaks the same language. Once a
+  phone pairs a ring in its own Bluetooth settings, as the QRing app does, the phone keeps it connected and Chrome
+  can't see it, so until a ring's first good connection, and whenever Chrome's list closes with no ring picked, the
+  page shows **Before you connect**: charge it (a new ring sleeps until it has been on its charger), close QRing and
+  Forget the ring in Bluetooth settings, then Connect.
 - If a ring connects but doesn't answer the way the page expects, the page says so and **Copy the details for Claude**
   gives what's needed to work out its dialect.
 - It opens only on a device linked to The Landing. Anywhere else it shows a short notice, no history, and never

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* Checks site/ring.js against messages recorded from real rings, taken from the tests and notes of colmi_r02_client
-   (https://github.com/tahnok/colmi_r02_client, MIT licence). Run: node tools/test_ring.js
+   (https://github.com/tahnok/colmi_r02_client, MIT licence), and one from a COLMI Ring 2 (see that check for where it
+   was published). Run: node tools/test_ring.js
    The ring keeps local time, so these run in a fixed time zone (set below) to give the same answer anywhere. */
 'use strict';
 if (process.env.TZ !== 'America/New_York') {
@@ -90,6 +91,23 @@ t('a day of heart-rate log', () => {
   assert.deepStrictEqual(nz, [[180, 89], [192, 107], [204, 96], [216, 107], [240, 80], [252, 70]]);   // same as colmi_r02_client
   assert.deepStrictEqual(Ring.hrLogReader().feed(bytes('\x15\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x14')), { done: true, none: true });
   same(Ring.build.hrLog(1723248000).slice(0, 5), [21, 0x80, 0xad, 0xb6, 0x66]);
+});
+
+t('a heart-rate log message from a COLMI Ring 2', () => {
+  // Recorded from a COLMI Ring 2 (an R09 inside) on 10 November 2026 and published in the open-ring project's protocol
+  // notes (https://github.com/gabrielbsandim/open-ring, docs/protocols/realsil-colmi.md): the first message of a day's
+  // log, with the day's start on the ring's clock and one reading, 73.
+  const p = Uint8Array.from([0x15, 0x01, 0x80, 0x5e, 0xf2, 0x6a, 0x49, 0, 0, 0, 0, 0, 0, 0, 0, 0x99]);
+  assert(Ring.checksumOk(p));
+  const r = Ring.hrLogReader();
+  assert.strictEqual(r.feed(p), null);
+  const out = r.partial();
+  assert.strictEqual(out.start, 1794268800);               // 10 Nov 2026, 00:00 on the ring's clock
+  const day = Ring.fromClock(out.start * 1000);
+  assert.deepStrictEqual([day.getFullYear(), day.getMonth() + 1, day.getDate(), day.getHours()], [2026, 11, 10, 0]);
+  assert.strictEqual(out.values[0], 73);
+  // and the page asks for that day with the same four bytes the ring sent back
+  same(Ring.build.hrLog(Math.floor(Ring.clock(new Date(2026, 10, 10)) / 1000)).slice(0, 5), [21, 0x80, 0x5e, 0xf2, 0x6a]);
 });
 
 t('a day of steps', () => {
