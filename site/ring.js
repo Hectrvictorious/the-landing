@@ -16,13 +16,18 @@
   const SERVICE = '6e40fff0-b5a3-f393-e0a9-e50e24dcca9e';
   const WRITE = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
   const NOTIFY = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
-  /* Asked for as well, only so that a ring which doesn't answer on the R02's channel can still say what it has. */
+  /* Asked for as well, only so that a ring which doesn't answer on the R02's channel can still say what it has.
+     Chrome lets a page see only the channels it names here, so a few other ring makers' are named too. */
   const OTHER_SERVICES = [
     ['Nordic serial channel', '6e400001-b5a3-f393-e0a9-e50e24dcca9e'],
     ['COLMI large-data channel', 'de5bf728-d711-4e47-af26-65e3012a5dc7'],
     ['Device information', 'device_information'],
     ['Battery', 'battery_service'],
-    ['Heart rate', 'heart_rate']
+    ['Heart rate', 'heart_rate'],
+    ['FFF0 serial channel', '0000fff0-0000-1000-8000-00805f9b34fb'],
+    ['Yucheng channel', 'be940000-7333-be46-b7ae-689e71722bd5'],
+    ['Da Fit channel', '0000feea-0000-1000-8000-00805f9b34fb'],
+    ['FEE7 channel', '0000fee7-0000-1000-8000-00805f9b34fb']
   ];
   const CMD = { SET_TIME: 1, BATTERY: 3, BLINK: 16, HR_LOG: 21, HR_SETTINGS: 22, PACKET_SIZE: 47, STEPS: 67, FIND: 80, LIVE: 105, LIVE_STOP: 106, NOTE: 115 };
   const LIVE = { HEART_RATE: 1, SPO2: 3 };
