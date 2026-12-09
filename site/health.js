@@ -5,6 +5,10 @@
    keeps 30 days of them on this phone, and sends each day's numbers to Claude as a sealed tap, the same way every
    other tap on The Landing travels (app.js). If this phone isn't linked to The Landing, the numbers stay here.
 
+   It opens only on a device linked to The Landing (the owner's own phone and computer): anywhere else it shows a
+   short notice and never touches Bluetooth. Where Chrome allows it (its experimental web features turned on), it
+   finds a ring it already knows by itself and reconnects whenever the ring comes back in range.
+
    The ring's language is in ring.js. Nothing personal is written in this file: what it learns stays on the phone,
    under "tl.ring", until it is sealed and sent. */
 (() => {
@@ -116,6 +120,8 @@
     checks: {},            // name -> true / false / undefined
     syncing: false, lastSync: 0,
     claude: '',            // linked, unlinked
+    locked: false,         // this device isn't linked to The Landing
+    autoFails: 0,          // connections tried by the page itself that failed in a row
     log: []                // the last messages, for "Copy the details"
   };
   const L = { on: false, since: 0, heard: 0, nudged: 0, value: 0, valueAt: 0, err: 0, trace: [], acc: null, timer: 0 };
@@ -139,7 +145,9 @@
   function timeout(promise, ms, what) { return Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(what + ' timeout')), ms))]); }
 
   async function pick(everything) {
+    if (S.locked) return;
     if (!hasBt()) { noBluetooth(); return; }
+    stopWatching();
     try { if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability())) { say('Bluetooth is off on this phone. Turn it on and tap Connect again.', true); return; } } catch (e) { /* ask anyway */ }
     const optionalServices = [R.SERVICE].concat(R.OTHER_SERVICES.map(s => s[1]));
     const opts = everything ? { acceptAllDevices: true, optionalServices: optionalServices }
@@ -168,6 +176,33 @@
     try { return (await navigator.bluetooth.getDevices()).find(d => d.id === H.device.id) || null; } catch (e) { return null; }
   }
 
+  /* Waiting for a ring this phone already knows to come into range, then connecting, with no chooser. Chrome offers
+     this (watchAdvertisements) only with its experimental web features on; without it the page tries once. */
+  let watchCtl = null;
+  function stopWatching() { const c = watchCtl; watchCtl = null; if (c) { try { c.abort(); } catch (e) { /* already stopped */ } } }
+  function watchFor(dev, ms) {
+    return new Promise(resolve => {
+      if (!dev || typeof dev.watchAdvertisements !== 'function') { resolve('unsupported'); return; }
+      stopWatching();
+      const ctl = new AbortController(); watchCtl = ctl;
+      let over = false, t = 0;
+      const seen = () => finish('seen');
+      const finish = v => { if (over) return; over = true; clearTimeout(t); dev.removeEventListener('advertisementreceived', seen); if (watchCtl === ctl) stopWatching(); resolve(v); };
+      dev.addEventListener('advertisementreceived', seen);
+      ctl.signal.addEventListener('abort', () => finish('stopped'));
+      if (ms) t = setTimeout(() => finish('quiet'), ms);
+      Promise.resolve().then(() => dev.watchAdvertisements({ signal: ctl.signal })).catch(() => finish('unsupported'));
+    });
+  }
+  async function comeBack(first) {
+    if (S.locked || !B.dev || B.ready || S.state === 'connecting' || document.hidden) return;
+    if (first) say('Looking for your ring…');
+    const r = await watchFor(B.dev, first ? 12000 : 0);
+    if (r === 'seen' || r === 'unsupported') { if (!B.ready && S.state !== 'connecting' && !document.hidden) connect(true); return; }
+    if (r === 'quiet') { say('Your ring isn\'t in range right now. It connects by itself when it is, while this page is open.'); renderTop(); comeBack(false); }
+  }
+  const canWatch = () => !!(B.dev && typeof B.dev.watchAdvertisements === 'function');
+
   async function connect(auto) {
     if (!B.dev || S.state === 'connecting') return;
     S.state = 'connecting'; render();
@@ -185,16 +220,17 @@
       B.rx = await svc.getCharacteristic(R.NOTIFY);
       B.rx.addEventListener('characteristicvaluechanged', heard);
       await B.rx.startNotifications();
-      B.ready = true; S.state = 'ready'; render();
+      B.ready = true; S.state = 'ready'; S.autoFails = 0; render();
       await details();
       await firstWords();
       await sync(3);
       if (H.prefs.autoLive && !document.hidden) liveStart();
     } catch (e) {
       B.ready = false; S.state = 'off'; render();
-      if (auto) say('Couldn\'t find your ring nearby. Put it on, then tap Connect your ring.');
-      else say(explain(e), true);
       try { if (B.dev.gatt.connected) B.dev.gatt.disconnect(); } catch (err) { /* already gone */ }
+      if (auto && canWatch() && ++S.autoFails < 3) { say('Couldn\'t reach your ring just now. Trying again when it\'s in range…'); setTimeout(() => comeBack(false), 3000); }
+      else if (auto) say('Couldn\'t find your ring nearby. Put it on, then tap Connect your ring.');
+      else say(explain(e), true);
     }
   }
   function gone() {
@@ -203,7 +239,9 @@
     if (L.on) { L.on = false; clearInterval(L.timer); keepMinute(); }
     B.waiters.splice(0).forEach(w => { clearTimeout(w.timer); w.done(w.partial ? w.partial() : null); });
     render();
-    if (was && !document.hidden) { say('The ring dropped the connection. Trying again…'); setTimeout(() => { if (!B.ready && B.dev && !document.hidden) connect(true); }, 2000); }
+    if (!was || document.hidden) return;
+    if (canWatch()) { say('The ring dropped the connection. It reconnects by itself when it\'s back in range.'); setTimeout(() => comeBack(false), 1000); }
+    else { say('The ring dropped the connection. Trying again…'); setTimeout(() => { if (!B.ready && B.dev && !document.hidden) connect(true); }, 2000); }
   }
   async function details() {
     try {
@@ -456,7 +494,7 @@
   }
   let sending = false;
   async function send(force) {
-    if (sending) return;
+    if (sending || S.locked) return;
     sending = true;
     try {
       const db = window.claude ? await window.claude.use('db') : null;
@@ -491,7 +529,8 @@
     n.firstChild.nodeValue = big ? String(big) : '--';
     n.classList.toggle('stale', !fresh);
     let what = 'Not connected';
-    if (S.state === 'connecting') what = 'Connecting…';
+    if (S.locked) what = 'Locked';
+    else if (S.state === 'connecting') what = 'Connecting…';
     else if (S.state === 'unsupported') what = 'Connected, not understood';
     else if (ready && O.on) what = 'Measuring blood oxygen…';
     else if (ready && S.syncing) what = 'Reading the ring…';
@@ -504,9 +543,9 @@
     $('beat').hidden = !fresh;
     const b = S.battery;
     $('batt').textContent = b && ready ? 'Ring battery ' + b.level + '%' + (b.charging ? ', charging' : '') : '';
-    $('bConnect').hidden = ready || S.state === 'connecting';
+    $('bConnect').hidden = S.locked || ready || S.state === 'connecting';
     $('bConnect').disabled = S.state === 'connecting';
-    $('bAll').hidden = ready || S.state === 'connecting' || !hasBt();
+    $('bAll').hidden = S.locked || ready || S.state === 'connecting' || !hasBt();
     ['bLive', 'bSpo2', 'bFind'].forEach(id => { $(id).hidden = !ready; $(id).disabled = S.syncing || O.on; });
     $('bLive').textContent = L.on ? 'Stop live' : 'Live heart rate';
     $('bLive').classList.toggle('act', !L.on);
@@ -598,6 +637,9 @@
       sel.value = want;
     }
     $('autoLive').checked = !!H.prefs.autoLive;
+    const auto = hasBt() && typeof navigator.bluetooth.getDevices === 'function' && (!B.dev || canWatch());
+    $('autoNote').textContent = auto ? 'Reconnects by itself: on. While this page is open, it finds your ring whenever it\'s in range.'
+      : 'Reconnects by itself: off. Chrome can do it once its Experimental Web Platform features are turned on.';
   }
 
   function renderClaude() {
@@ -820,23 +862,39 @@
       dir => { const at = SC.at == null ? new Date().getHours() : SC.at + dir; return Math.max(0, Math.min(23, at)); });
     if ('ResizeObserver' in window) { let last = 0; new ResizeObserver(() => { const w = document.body.clientWidth; if (w !== last) { last = w; renderDay(); drawTrace(); } }).observe(document.body); }
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { if (L.on) liveStop('', true); return; }
+      if (document.hidden) { stopWatching(); if (L.on) liveStop('', true); return; }
+      if (S.locked) return;
       if (!S.pinned) S.sel = todayS();
       if (B.ready) (Date.now() - S.lastSync > 10 * 60000 ? sync(2, true) : Promise.resolve()).then(() => { if (H.prefs.autoLive && !document.hidden) liveStart(); });
-      else if (B.dev && S.state === 'off') connect(true);
+      else if (B.dev && S.state === 'off') { S.autoFails = 0; if (canWatch()) comeBack(false); else connect(true); }
       render();
     });
     window.addEventListener('pagehide', () => { if (L.on && B.tx) { try { B.tx.writeValueWithoutResponse(R.build.liveStop(R.LIVE.HEART_RATE)); } catch (e) { /* closing */ } } });
     window.addEventListener('landing-sync', () => { if (S.claude !== 'linked') send(); });
   }
 
+  /* On a device that isn't linked to The Landing, Health shows nothing and never touches Bluetooth. */
+  function locked() {
+    S.locked = true;
+    document.querySelectorAll('main > section.sec').forEach(sec => { sec.hidden = true; });
+    $('trace').parentElement.hidden = true;
+    const box = $('noBt');
+    box.textContent = 'Health opens only on your own devices, the ones linked to The Landing. To use it here, open The Landing on this device and link it, then come back.';
+    box.hidden = false;
+    renderTop();
+  }
+
   async function start() {
     wire();
+    let db = null;
+    try { db = window.claude ? await window.claude.use('db') : null; } catch (e) { db = null; }
+    if (!db) { locked(); return; }
+    S.claude = 'linked';
     render();
     if (!hasBt()) { noBluetooth(); send(); return; }
     send();
     const dev = await remembered();
-    if (dev) { adopt(dev); say('Connecting to your ring…'); connect(true); }
+    if (dev) { adopt(dev); if (canWatch()) comeBack(true); else { say('Connecting to your ring…'); connect(true); } }
     else if (H.device.id) say('Tap Connect your ring to pick it up again.');
   }
   start();

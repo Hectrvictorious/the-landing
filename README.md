@@ -70,6 +70,15 @@ Internet or Firefox, and not inside Claude's artifact frame, which is why this p
   `landing_sync.py` takes in `ring/<date>` only as a whole day with known fields and sensible numbers.
 - If a ring connects but doesn't answer the way the page expects, the page says so and **Copy the details for Claude**
   gives what's needed to work out its dialect.
+- It opens only on a device linked to The Landing. Anywhere else it shows a short notice, no history, and never
+  touches Bluetooth. **Unlink this device** also removes the ring's history from that device.
+- The ring itself has no lock of its own (no pairing code), but it takes one connection at a time, and while this
+  phone or computer is connected nobody else can reach it.
+- Reconnecting by itself: Chrome lets a page find a ring it already knows only with two settings in
+  `chrome://flags` turned on, **Use the new permissions backend for Web Bluetooth** (if it is listed) and
+  **Experimental Web Platform features**. With them on, the page connects with no chooser and reconnects whenever
+  the ring comes back in range while the page is open; without them it is Connect plus one tap. The Ring section
+  says which.
 
 The ring's language (`ring.js`) was worked out from colmi_r02_client by Wesley Ellis
 (https://github.com/tahnok/colmi_r02_client, MIT licence) and Gadgetbridge's COLMI support (https://gadgetbridge.org);

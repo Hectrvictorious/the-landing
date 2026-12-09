@@ -192,15 +192,41 @@ def main():
         ctx.close()
 
         # ---------- a ring that ends live sessions early ----------
-        ctx, page, errors = open_page(browser, base, {'ignoreContinue': True, 'unlinked': True})
+        ctx, page, errors = open_page(browser, base, {'ignoreContinue': True})
         page.click('#bConnect')
         page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
         page.wait_for_timeout(13000)
         starts = page.evaluate('window.__ringState.starts')
         check(starts >= 2, 'asks again when the ring stops a live session by itself (' + str(starts) + ' starts)')
-        check(page.evaluate('window.__sent.length') == 0, 'an unlinked phone sends nothing')
-        check("isn't linked" in page.inner_text('#claudeNote'), 'and says why')
         check(not errors, 'no errors in the page' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- a device that isn't linked to The Landing ----------
+        ctx, page, errors = open_page(browser, base, {'unlinked': True, 'remembered': True, 'watch': True})
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Locked'", timeout=8000)
+        check(page.is_visible('#noBt') and 'your own devices' in page.inner_text('#noBt'), 'Health stays locked on a device that is not linked')
+        check(page.is_hidden('#bConnect') and page.is_hidden('#dayH'), 'and shows no Connect button and no history')
+        page.wait_for_timeout(1500)
+        check(page.evaluate('window.__btRequests.length') == 0 and page.evaluate('window.__watches') == 0, 'and never touches Bluetooth')
+        check(not errors, 'no errors in the page' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- auto-reconnect, with Chrome's experimental web features on ----------
+        ctx, page, errors = open_page(browser, base, {'remembered': True, 'watch': True, 'outOfRange': True})
+        page.evaluate("localStorage.setItem('tl.ring', JSON.stringify({ v: 1, days: {}, device: { id: 'mock-ring-1', name: 'R02_A1B2' } }))")
+        page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        page.wait_for_timeout(1500)
+        check(page.evaluate('window.__watches') >= 1 and page.inner_text('#what') == 'Not connected', 'watches for a known ring that is out of range, without the chooser')
+        page.evaluate('window.__mockRange(true)')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
+        check(page.evaluate('window.__btRequests.length') == 0, 'connects by itself the moment the ring comes into range')
+        page.evaluate('window.__mockWalkAway()')
+        page.wait_for_timeout(2500)
+        check('back in range' in page.inner_text('#say'), 'says it will reconnect when the ring walks out of range')
+        page.evaluate('window.__mockRange(true)')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
+        check(True, 'and reconnects by itself when the ring comes back')
+        check(not errors, 'no errors while reconnecting' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
         # ---------- a ring that doesn't speak the language ----------

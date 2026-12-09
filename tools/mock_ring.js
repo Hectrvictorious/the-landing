@@ -5,7 +5,10 @@
      name            the ring's Bluetooth name (default R02_A1B2)
      unsupported     the ring connects but doesn't offer the COLMI channel
      ignoreContinue  the ring ends each live session after 20 readings, whatever the page says
-     unlinked        the phone isn't linked to The Landing, so nothing can be sent
+     unlinked        the phone isn't linked to The Landing (Health should stay locked)
+     remembered      Chrome already knows this ring (getDevices finds it)
+     watch           Chrome's experimental web features are on (watchAdvertisements works)
+     outOfRange      the ring starts out of range; window.__mockRange(true) brings it back
    Nothing here is used by the real app. */
 (() => {
   'use strict';
@@ -136,10 +139,26 @@
   const device = new EventTarget();
   device.id = 'mock-ring-1';
   device.name = MODE.name || 'R02_A1B2';
+  let inRange = !MODE.outOfRange;
+  window.__mockRange = v => { inRange = !!v; };
+  window.__watches = 0;
+  if (MODE.watch) {
+    /* a ring in range and not connected says it is there a few times a second */
+    device.watchAdvertisements = async opts => {
+      window.__watches++;
+      const signal = opts && opts.signal;
+      const t = setInterval(() => {
+        if (signal && signal.aborted) { clearInterval(t); return; }
+        if (inRange && !device.gatt.connected) device.dispatchEvent(new Event('advertisementreceived'));
+      }, 300);
+      if (signal) signal.addEventListener('abort', () => clearInterval(t));
+    };
+  }
   const server = { device: device, connected: true, async getPrimaryService(u) { const s = SERVICES[norm(u)]; if (s) return s; throw new DOMException('No Services matching UUID found in Device.', 'NotFoundError'); } };
   device.gatt = {
     connected: false, device: device,
     async connect() {
+      if (!inRange) { await wait(400); throw new DOMException('Connection failed for unknown reason.', 'NetworkError'); }
       await wait(40); this.connected = true;
       clearInterval(noteTimer);
       noteTimer = setInterval(() => { stepsToday += 3; const m = Math.round(stepsToday * 0.74), k = Math.round(stepsToday * 0.41); send(pk(115, [18, stepsToday >> 16, stepsToday >> 8, stepsToday, k >> 16, k >> 8, k, m >> 16, m >> 8, m])); }, 1500);
@@ -148,6 +167,7 @@
     disconnect() { if (!this.connected) return; this.connected = false; stopAll(); device.dispatchEvent(new Event('gattserverdisconnected')); }
   };
   window.__mockDrop = () => device.gatt.disconnect();
+  window.__mockWalkAway = () => { inRange = false; device.gatt.disconnect(); };
   window.__btRequests = [];
   const bt = {
     async getAvailability() { return true; },
