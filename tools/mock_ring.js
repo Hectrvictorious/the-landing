@@ -9,6 +9,7 @@
      remembered      Chrome already knows this ring (getDevices finds it)
      watch           Chrome's experimental web features are on (watchAdvertisements works)
      outOfRange      the ring starts out of range; window.__mockRange(true) brings it back
+     noneFound       Chrome's list closes with no ring picked (asleep, or paired in the phone's Bluetooth settings)
    Nothing here is used by the real app. */
 (() => {
   'use strict';
@@ -171,7 +172,11 @@
   window.__btRequests = [];
   const bt = {
     async getAvailability() { return true; },
-    async requestDevice(opts) { window.__btRequests.push(JSON.parse(JSON.stringify(opts))); await wait(20); return device; },
+    async requestDevice(opts) {
+      window.__btRequests.push(JSON.parse(JSON.stringify(opts))); await wait(20);
+      if (MODE.noneFound) throw new DOMException('User cancelled the requestDevice() chooser.', 'NotFoundError');
+      return device;
+    },
     async getDevices() { return MODE.remembered ? [device] : []; }
   };
   Object.defineProperty(navigator, 'bluetooth', { value: bt, configurable: true });

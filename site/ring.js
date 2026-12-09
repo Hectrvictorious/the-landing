@@ -10,6 +10,12 @@
    the ring maker's own app, this page gives it the phone's local time, so the ring's days are this phone's days.
    A time read from the ring is "clock time": the local date and time written as if it were UTC.
 
+   The COLMI Ring 2 (an R09 or an RT12 inside, both Realtek) calls itself "COLMI Ring 2" instead of R02_ and four
+   letters, and speaks this same language: people who have read one say so, and tools/test_ring.js checks a message
+   recorded from one. It also presents itself as an input device, so once a phone pairs it in its own Bluetooth
+   settings (the QRing app does that), the phone keeps it connected and it stops showing itself to Chrome until it
+   is forgotten there.
+
    Nothing personal is in this file. */
 (function (root) {
   'use strict';

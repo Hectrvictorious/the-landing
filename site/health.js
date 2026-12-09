@@ -122,6 +122,7 @@
     claude: '',            // linked, unlinked
     locked: false,         // this device isn't linked to The Landing
     autoFails: 0,          // connections tried by the page itself that failed in a row
+    missed: false,         // the last chooser closed with no ring picked
     log: []                // the last messages, for "Copy the details"
   };
   const L = { on: false, since: 0, heard: 0, nudged: 0, value: 0, valueAt: 0, err: 0, trace: [], acc: null, timer: 0 };
@@ -139,7 +140,7 @@
     const n = e && e.name;
     if (n === 'SecurityError' || n === 'NotAllowedError') return 'Chrome needs your OK to use Bluetooth here. Tap Connect again and allow it.';
     if (n === 'NotSupportedError') return 'This ring doesn\'t offer what the page needs.';
-    if (n === 'NetworkError' || (e && /timeout|time/i.test(e.message || ''))) return 'Couldn\'t reach the ring. Keep it close, on your finger or its charger, and make sure no other app is connected to it.';
+    if (n === 'NetworkError' || (e && /timeout|time/i.test(e.message || ''))) return 'Couldn\'t reach the ring. Keep it close, on your finger or its charger, and make sure no other app (like QRing) is connected to it.';
     return 'Something went wrong talking to the ring' + (e && e.message ? ': ' + e.message : '.');
   }
   function timeout(promise, ms, what) { return Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(what + ' timeout')), ms))]); }
@@ -155,7 +156,13 @@
     let dev = null;
     try { dev = await navigator.bluetooth.requestDevice(opts); }
     catch (e) {
-      if (e && e.name === 'NotFoundError') say(everything ? '' : 'No ring picked. If yours wasn\'t in the list, tap "Show every nearby device".');
+      /* Chrome says the same whether the list was empty or closed without a pick. A ring the phone has paired in its
+         own Bluetooth settings (the QRing app does that) stays connected to the phone and never shows up here, and
+         a new ring stays asleep until it has been on its charger, so the steps under Before you connect come back. */
+      if (e && e.name === 'NotFoundError') {
+        S.missed = true; renderPrep();
+        say('No ring picked. If yours wasn\'t in the list, try the steps under Before you connect, then tap Connect again.');
+      }
       else say(explain(e), true);
       return;
     }
@@ -220,7 +227,7 @@
       B.rx = await svc.getCharacteristic(R.NOTIFY);
       B.rx.addEventListener('characteristicvaluechanged', heard);
       await B.rx.startNotifications();
-      B.ready = true; S.state = 'ready'; S.autoFails = 0; render();
+      B.ready = true; S.state = 'ready'; S.autoFails = 0; S.missed = false; render();
       await details();
       await firstWords();
       await sync(3);
@@ -518,7 +525,14 @@
   }
 
   /* ---------- drawing ---------- */
-  function render() { renderTop(); renderChecks(); renderDay(); renderWeek(); renderRing(); renderClaude(); renderDetails(); }
+  function render() { renderTop(); renderPrep(); renderChecks(); renderDay(); renderWeek(); renderRing(); renderClaude(); renderDetails(); }
+
+  /* Before a ring's first good connection, and whenever the chooser closes with no ring: the three things that keep
+     a ring out of Chrome's list. */
+  function renderPrep() {
+    const sec = $('prepSec'); if (!sec) return;
+    sec.hidden = S.locked || !hasBt() || B.ready || S.state === 'connecting' || S.state === 'unsupported' || (!!H.device.ok && !S.missed);
+  }
 
   function renderTop() {
     const ready = B.ready, now = Date.now();
