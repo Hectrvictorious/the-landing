@@ -1,10 +1,11 @@
 /* The Landing — Health.
 
    This page talks to a COLMI smart ring over Bluetooth, straight from Chrome, with no app of the ring maker's.
-   It shows the heart rate live, reads the ring's own logs (heart rate through the day, steps by the quarter hour,
-   sleep, and the blood oxygen it measures by itself), keeps 30 days of them on this phone, and sends each day's
-   numbers to Claude as a sealed tap, the same way every other tap on The Landing travels (app.js). If this phone
-   isn't linked to The Landing, the numbers stay here.
+   It shows the heart rate live, reads the ring's own logs (heart rate through the day, steps, distance and calories
+   by the quarter hour, sleep, and the blood oxygen, heart rate variability, stress and skin temperature it measures
+   by itself), keeps 30 days of them on this phone, and sends each day's numbers to Claude as a sealed tap, the same
+   way every other tap on The Landing travels (app.js). If this phone isn't linked to The Landing, the numbers stay
+   here. It also compares last night with this ring's usual and says when something is worth a look.
 
    It opens only on a device linked to The Landing (the owner's own phone and computer): anywhere else it shows a
    short notice and never touches Bluetooth. In the app it opens over the main page, in a frame that stays alive when
@@ -25,6 +26,10 @@
   const TEST = window.__LANDING_TEST__ || {};
   const O2_TRY = TEST.o2Try || 40000;   // blood oxygen: how long one way of asking gets (the ring warms up for about 25 s)
   const SEND_EVERY = 2 * 3600e3;   // today's numbers go to Claude at most this often (finished days go once)
+  /* Numbers The Landing's morning run takes only once its tool knows them: the run says so in meta/config.ringFields,
+     which reaches this phone with each edition. Until then they stay on this phone. */
+  const LATER_FIELDS = ['sleep', 'hrv', 'stress', 'temp'];
+  const USUAL_NIGHTS = 5;          // nights of history before the page compares a night with this ring's usual
   const SVG = 'http://www.w3.org/2000/svg';
   /* Opened over The Landing's own page (page.js), not as a page of its own. */
   const EMBED = (() => { try { return window.parent !== window && !!window.parent.LandingHealthLayer; } catch (e) { return false; } })();
@@ -50,6 +55,8 @@
   const durText = min => { const m = Math.round(min); return m < 60 ? m + ' m' : Math.floor(m / 60) + ' h ' + pad(m % 60) + ' m'; };
   const pause = ms => new Promise(r => setTimeout(r, ms));
   const toMiles = m => m / 1609.344;
+  const toF = c => c * 9 / 5 + 32;
+  const median = a => { const v = a.slice().sort((x, y) => x - y); const n = v.length; return n ? (n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2) : null; };
   const sum = a => a.reduce((x, y) => x + (y || 0), 0);
   const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
   /* a heart rate the page believes: the ring's sensor can glitch, and a glitch must not stand in for a reading */
@@ -87,6 +94,10 @@
         H.days[k].sum = { rest: m.rest, low: m.low, high: m.high, steps: m.steps, meters: Math.round(m.meters) };
         if (m.sleep) H.days[k].sum.slept = m.sleep.asleep;
         if (m.o2) H.days[k].sum.o2 = m.o2.avg;
+        if (m.kcal) H.days[k].sum.kcal = m.kcal;
+        if (m.hrv) H.days[k].sum.hrv = m.hrv.avg;
+        if (m.stress) H.days[k].sum.stress = m.stress.avg;
+        if (m.temp) H.days[k].sum.temp = m.temp.avg;
       }
       if (!store.set('ring', H)) say('This phone is out of room to keep the ring\'s history.', true);
     };
@@ -115,14 +126,50 @@
     const meters = Math.max(Array.isArray(r.meters) ? sum(r.meters) : 0, tot ? tot.meters : 0);
     const kcal = Math.max(Array.isArray(r.kcal) ? sum(r.kcal) : 0, tot ? tot.kcal : 0);
     const sleep = sleepOf(r), o2 = oxygenOf(r);
+    /* the night: from midnight to waking (7 AM when the ring scored no sleep) */
+    const wake = sleep ? Math.max(60, sleep.end) : 420;
+    const hrvAll = halfHours(r.hrv, 5, 250, 0, 1440), hrvNight = halfHours(r.hrv, 5, 250, 0, wake);
+    const temps = (Array.isArray(r.temp) ? r.temp : []).filter(q => q[1] >= 25 && q[1] <= 42 && q[0] * 30 < wake).map(q => q[1]);
     return {
       pts: pts, spot: spot, range: range, n: all.length,
       rest: rest === null ? null : Math.round(rest),
       low: all.length ? Math.min.apply(null, all) : null, high: all.length ? Math.max.apply(null, all) : null,
       avg: all.length ? Math.round(sum(all) / all.length) : null,
       steps: steps, meters: meters, kcal: Math.round(kcal), sleep: sleep, o2: o2,
-      any: all.length > 0 || steps > 0 || !!sleep || !!o2
+      hrv: hrvNight ? Object.assign({ night: true }, hrvNight) : hrvAll,
+      stress: halfHours(r.stress, 1, 100, 0, 1440),
+      temp: temps.length ? { avg: Math.round(sum(temps) / temps.length * 10) / 10, n: temps.length, low: Math.min.apply(null, temps), high: Math.max.apply(null, temps) } : null,
+      any: all.length > 0 || steps > 0 || !!sleep || !!o2 || !!hrvAll || !!(r.stress && r.stress.some(v => v > 0)) || temps.length > 0
     };
+  }
+  /* readings taken every half hour (HRV, stress): the ones that make sense, between two times of day, in minutes */
+  function halfHours(a, lo, hi, from, to) {
+    const v = [];
+    (Array.isArray(a) ? a : []).forEach((x, i) => { if (x >= lo && x <= hi && i * 30 >= from && i * 30 < to) v.push(x); });
+    return v.length ? { avg: Math.round(sum(v) / v.length), n: v.length, low: Math.min.apply(null, v), high: Math.max.apply(null, v) } : null;
+  }
+
+  /* ---------- this ring's usual, and what is worth a look ----------
+     A night is compared with the middle of the fourteen nights before it, once there are at least five. Warmer skin,
+     a higher resting heart rate and a lower HRV, together, often come a day or two before a cold; one of them alone is
+     usually a short night, a late meal or a drink. Blood oxygen under 90% for an hour or more is named whatever the
+     usual. None of it is a diagnosis, and the page says so. */
+  function usual(s, pick) {
+    const v = [];
+    for (let i = 1; i <= 14; i++) { const k = addDays(s, -i); if (!H.days[k]) continue; const x = pick(summary(k)); if (x != null) v.push(x); }
+    return v.length >= USUAL_NIGHTS ? { mid: median(v), n: v.length } : { mid: null, n: v.length };
+  }
+  function signals(s) {
+    const m = summary(s);
+    const out = { off: [], learning: 0, warn: '' };
+    const T = usual(s, x => (x.temp ? x.temp.avg : null)), RH = usual(s, x => x.rest), HV = usual(s, x => (x.hrv && x.hrv.night ? x.hrv.avg : null));
+    out.learning = Math.max(T.n, RH.n, HV.n);
+    if (m.temp && T.mid != null && m.temp.avg - T.mid >= 0.5) out.off.push({ k: 'temp', text: 'Your skin ran ' + (toF(m.temp.avg) - toF(T.mid)).toFixed(1) + ' °F warmer than your usual overnight' });
+    if (m.rest != null && RH.mid != null && m.rest - RH.mid >= 5) out.off.push({ k: 'rest', text: 'Your resting heart rate was ' + Math.round(m.rest - RH.mid) + ' beats above your usual' });
+    if (m.hrv && m.hrv.night && HV.mid && (HV.mid - m.hrv.avg) / HV.mid >= 0.2) out.off.push({ k: 'hrv', text: 'Your HRV was ' + Math.round((HV.mid - m.hrv.avg) / HV.mid * 100) + '% below your usual' });
+    const low = (Array.isArray(H.days[s] && H.days[s].o2h) ? H.days[s].o2h : []).filter(h => h[1] < 90 && h[0] < 9).length;
+    if (low >= 1) out.warn = 'Blood oxygen dipped under 90% in ' + (low === 1 ? 'one hour' : low + ' hours') + ' last night';
+    return out;
   }
   /* The night that ended on this day, from the ring: when it began and ended (minutes from this day's midnight, so
      an evening start is negative) and its stages in order, cut off at the end the ring gave. */
@@ -155,7 +202,9 @@
     sel: todayS(), pinned: false,
     battery: null,         // { level, charging, at }
     hrSet: null,           // { enabled, minutes }
-    o2Set: null,           // { enabled }: whether the ring measures blood oxygen by itself
+    o2Set: null,           // { enabled }: whether the ring measures blood oxygen by itself (false: it didn't answer)
+    hrvSet: null, stressSet: null, tempSet: null,     // the same for HRV, stress and skin temperature
+    ringFields: [],        // which of LATER_FIELDS The Landing's morning run takes (meta/config.ringFields)
     away: false,           // Health is closed over The Landing's page (its frame stays, out of sight)
     services: [],
     checks: {},            // name -> true / false / undefined
@@ -415,25 +464,36 @@
     const h = await ask(R.build.hrSettingsRead(), p => (p[1] === 2 ? null : R.read.hrSettings(p)), 2500);
     S.checks.setting = !!h;
     if (h) S.hrSet = h;
-    await oxygenSetting();
+    for (const k of ['o2', 'hrv', 'stress', 'temp']) if (B.ready) await autoSetting(k);
     H.device.seen = Date.now(); save();
     render();
   }
-  /* Whether the ring measures blood oxygen by itself. The first time a ring says it doesn't, the page turns it on, the
-     way the ring maker's app offers to: then the night's readings come in with the rest of the log. "The ring" below
-     can turn it off again, and the page remembers that choice. */
-  const readO2Set = () => ask(R.build.spo2SettingsRead(), p => (p[1] === 2 ? null : R.read.spo2Settings(p)), 2500);
-  async function oxygenSetting(want) {
-    let o = await readO2Set();
-    const goal = want != null ? want : H.prefs.o2Auto == null && o && !o.enabled ? true : null;
+  /* What the ring measures by itself besides heart rate: blood oxygen (mostly while you sleep), HRV and stress (every
+     half hour) and skin temperature. The first time a ring says one of them is off, the page turns it on, the way the
+     ring maker's app offers to: then those readings come in with the rest of the log. "The ring" below can turn each
+     off again, and the page remembers that choice. A ring that doesn't answer about one doesn't measure it. */
+  const AUTO = {
+    o2: { read: R.build.spo2SettingsRead, write: R.build.spo2SettingsWrite, parse: R.read.spo2Settings, pref: 'o2Auto', state: 'o2Set' },
+    hrv: { read: R.build.hrvSettingsRead, write: R.build.hrvSettingsWrite, parse: R.read.hrvSettings, pref: 'hrvAuto', state: 'hrvSet' },
+    stress: { read: R.build.stressSettingsRead, write: R.build.stressSettingsWrite, parse: R.read.stressSettings, pref: 'stressAuto', state: 'stressSet' },
+    temp: { read: R.build.tempSettingsRead, write: R.build.tempSettingsWrite, parse: R.read.tempSettings, pref: 'tempAuto', state: 'tempSet' }
+  };
+  /* the ring echoes a change too (2 where a reading says 1); only the reading counts here */
+  const readAuto = k => ask(AUTO[k].read(), p => ((k === 'temp' ? p[2] : p[1]) === 2 ? null : AUTO[k].parse(p)), 2500);
+  async function autoSetting(k, want) {
+    const A = AUTO[k];
+    let o = await readAuto(k);
+    const goal = want != null ? want : H.prefs[A.pref] == null && o && !o.enabled ? true : null;
     if (goal != null && (!o || o.enabled !== goal)) {
-      const ok = await ask(R.build.spo2SettingsWrite(goal), () => true, 2500);
-      const again = await readO2Set();
+      const ok = await ask(A.write(goal), () => true, 2500);
+      const again = await readAuto(k);
       o = again || (ok ? { enabled: goal } : o);
     }
-    if (o) { S.o2Set = o; if (H.prefs.o2Auto == null || want != null) H.prefs.o2Auto = o.enabled; save(); }
+    if (o) { S[A.state] = o; if (H.prefs[A.pref] == null || want != null) H.prefs[A.pref] = o.enabled; save(); }
+    else if (want == null) S[A.state] = false;
     return o;
   }
+  const oxygenSetting = want => autoSetting('o2', want);
 
   /* ---------- reading the ring's logs ---------- */
   async function readHeart(s) {
@@ -471,6 +531,23 @@
     S.sleepRead = Date.now();
     return true;
   }
+  /* Today's stress, or one day's HRV (0 is today): a reading every half hour. */
+  async function readHalfHours(kind, ago) {
+    const r = R.halfHourReader(); let any = false;
+    const out = await ask(kind === 'stress' ? R.build.stressLog() : R.build.hrvLog(ago), p => { any = true; return r.feed(p); }, 3000, () => (any ? r.partial() : null));
+    if (!out) return false;
+    if (!out.none && out.any) rec(addDays(todayS(), -ago))[kind] = out.values.slice(0, 48);
+    return true;
+  }
+  /* Skin temperature, two readings an hour, for the days the ring keeps. */
+  async function readTemp() {
+    const p = await askBig(R.BIG.TEMP, 6000);
+    S.tempRead = { at: Date.now(), bytes: p ? p.length : 0 };
+    if (!p) return false;
+    const t = todayS();
+    R.tempDays(p).forEach(d => { if (d.halves.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).temp = d.halves; });
+    return true;
+  }
   /* The blood oxygen the ring measured by itself, an hour at a time. */
   async function readOxygenLog() {
     const p = await askBig(R.BIG.SPO2, 6000);
@@ -493,7 +570,9 @@
         if (await readSteps(i)) got = true;
       }
       S.checks.logs = got;
-      if (B.ready && B.big) { await readSleep(); await readOxygenLog(); }
+      if (B.ready && S.stressSet !== false) await readHalfHours('stress', 0);
+      for (let i = 0; i < Math.min(days, 7) && B.ready && S.hrvSet !== false; i++) await readHalfHours('hrv', i);
+      if (B.ready && B.big) { await readSleep(); await readOxygenLog(); if (S.tempSet || days >= 7) await readTemp(); }
       S.lastSync = Date.now(); H.device.synced = S.lastSync;
       save(true);
       if (!quiet) say(got ? '' : 'The ring didn\'t send its log this time. It will try again next time the page opens.');
@@ -644,7 +723,9 @@
   function docFor(s) {
     const x = H.days[s]; if (!x) return null;
     const m = summary(s);
-    if (!m.n && !m.steps && !m.o2) return null;        // nothing the agent takes (a night alone stays here)
+    const can = k => S.ringFields.indexOf(k) >= 0;
+    const later = (can('sleep') && m.sleep) || (can('hrv') && m.hrv) || (can('stress') && m.stress) || (can('temp') && m.temp);
+    if (!m.n && !m.steps && !m.o2 && !later) return null;        // nothing the agent takes (a night alone may stay here)
     const d = { day: s, by: 'ring', at: new Date().toISOString() };
     if (x.hr && Array.isArray(x.hr.v) && x.hr.v.length) { d.range = x.hr.range; d.hr = x.hr.v.slice(0, 288); }
     if (m.rest != null) d.rest = m.rest;
@@ -657,10 +738,23 @@
        Sleep stays on this phone for now: The Landing's agent takes only the fields it already knows. */
     const o2 = (Array.isArray(x.o2h) ? x.o2h : []).map(h => [h[0] * 60 + 30, Math.round((h[1] + h[2]) / 2)]).concat(Array.isArray(x.spo2) ? x.spo2.slice(-24) : []);
     if (o2.length) d.spo2 = o2.sort((a, b) => a[0] - b[0]).slice(-48);
+    /* sleep, HRV, stress and skin temperature, once the morning run takes them (minutes from this day's midnight) */
+    if (can('sleep') && m.sleep) d.sleep = { start: m.sleep.start, end: m.sleep.end, asleep: m.sleep.asleep, deep: m.sleep.deep, light: m.sleep.light, rem: m.sleep.rem, awake: m.sleep.awake };
+    const halves = (a, lo, hi) => (Array.isArray(a) ? a : []).slice(0, 48).map((v, i) => [i * 30, v]).filter(q => q[1] >= lo && q[1] <= hi);
+    if (can('hrv') && halves(x.hrv, 5, 250).length) d.hrv = halves(x.hrv, 5, 250);
+    if (can('stress') && halves(x.stress, 1, 100).length) d.stress = halves(x.stress, 1, 100);
+    if (can('temp') && Array.isArray(x.temp) && x.temp.length) d.temp = x.temp.filter(q => q[1] >= 25 && q[1] <= 42).slice(0, 48).map(q => [q[0] * 30, q[1]]);
     if (s === todayS() && S.battery) d.battery = S.battery.level;
     if (H.device.fw) d.fw = String(H.device.fw).slice(0, 40);
     while (JSON.stringify(d).length > 8500 && d.spot && d.spot.length > 4) d.spot = d.spot.filter((_, i) => i % 2 === 0);
     return d;
+  }
+  /* which of the newer numbers the morning run takes, from the settings that come with each edition */
+  async function readFields(db) {
+    try {
+      const c = (await db.doc('meta/config').get()).data() || {};
+      S.ringFields = Array.isArray(c.ringFields) ? LATER_FIELDS.filter(k => c.ringFields.indexOf(k) >= 0) : [];
+    } catch (e) { /* keep what was known */ }
   }
   let sending = false;
   async function send(force) {
@@ -670,6 +764,7 @@
       const db = window.claude ? await window.claude.use('db') : null;
       S.claude = db ? 'linked' : 'unlinked';
       if (!db) return;
+      await readFields(db);
       const t = todayS();
       for (const s of Object.keys(H.days).sort().slice(-KEEP_DAYS)) {
         if (s > t) continue;
@@ -766,7 +861,36 @@
     box.appendChild(stat('Low to high', m.low != null ? m.low + '–' + m.high : '–', m.low != null ? 'bpm' : ''));
     box.appendChild(stat('Steps', comma(m.steps)));
     box.appendChild(stat('Miles', m.meters ? toMiles(m.meters).toFixed(1) : '0'));
+    box.appendChild(stat('Calories', comma(m.kcal || 0), 'kcal'));
     if (m.o2) box.appendChild(stat(m.o2.low < m.o2.high ? 'Blood oxygen, ' + m.o2.low + '–' + m.o2.high + '%' : 'Blood oxygen', String(m.o2.avg), '%'));
+    if (m.hrv) box.appendChild(stat(m.hrv.night ? 'HRV, overnight' : 'HRV', String(m.hrv.avg), 'ms'));
+    if (m.stress) box.appendChild(stat('Stress, lower is calmer', String(m.stress.avg), 'of 100'));
+    if (m.temp) {
+      const u = usual(S.sel, x => (x.temp ? x.temp.avg : null));
+      const d = u.mid != null ? toF(m.temp.avg) - toF(u.mid) : null;
+      box.appendChild(stat('Skin, overnight' + (d != null ? ', ' + (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1) + ' vs usual' : ''), toF(m.temp.avg).toFixed(1), '°F'));
+    }
+  }
+  /* A night off this ring's usual, said plainly; and, until there is a usual, how far along the page is. */
+  function renderLook() {
+    const g = signals(S.sel), m = summary(S.sel), list = $('lookList');
+    list.textContent = '';
+    const has = g.off.length > 0 || !!g.warn;
+    $('lookBox').hidden = !has;
+    if (has) {
+      $('lookH').textContent = g.off.length >= 2 ? 'Your body may be fighting something' : 'Worth a look';
+      g.off.forEach(o => list.appendChild(el('li', null, o.text + '.')));
+      if (g.warn) list.appendChild(el('li', null, g.warn + '.'));
+      const note = g.off.length >= 2
+        ? 'Together, changes like these often come a day or two before a cold. An easier day, plenty to drink and an early night help. This isn\'t a diagnosis: if you feel unwell, or it lasts more than a few days, check with your doctor.'
+        : g.off.length === 1 ? 'One change on its own is usually a short night, a late meal, a drink or a hard workout. Worth watching, not worrying about.' : '';
+      $('lookNote').textContent = note; $('lookNote').hidden = !note;
+      $('lookWarn').textContent = g.warn ? 'About blood oxygen: a ring can read low when it sits loose or your hand is cold. If it keeps happening, mention it to your doctor.' : '';
+      $('lookWarn').hidden = !g.warn;
+    }
+    const learning = g.learning < USUAL_NIGHTS && (m.rest != null || !!m.temp || !!m.hrv);
+    $('learnNote').hidden = !learning;
+    if (learning) $('learnNote').textContent = 'Health is learning your usual: ' + g.learning + ' of ' + USUAL_NIGHTS + ' nights so far. After that it tells you when a night is off your usual.';
   }
   function renderDay() {
     const s = S.sel, m = summary(s), x = H.days[s] || {};
@@ -778,9 +902,10 @@
     if (m.rest != null) bits.push('resting is the lowest half hour of the log');
     if (!x.hr && s === todayS() && S.hrSet && S.hrSet.enabled === false) bits.push('The ring isn\'t logging heart rate on its own. Turn it on under The ring, below');
     if (m.o2 && x.o2h && x.o2h.length) bits.push('blood oxygen includes the ring\'s own checks, mostly at night');
+    if (m.temp) bits.push('skin temperature is your finger\'s, a few degrees cooler than inside you, so the change from your usual matters more than the number');
     if (!m.any) bits.push(B.ready ? 'Nothing from the ring for this day yet' : 'Connect your ring to fill this in');
     $('dayNote').textContent = bits.length ? bits.join(' · ') + '.' : '';
-    renderSleep(); drawDay(); drawSteps(); renderTable();
+    renderLook(); renderSleep(); drawDay(); drawSteps(); renderTable();
   }
 
   /* ---------- sleep ----------
@@ -863,7 +988,8 @@
       const b = el('button', 'drow' + (s === S.sel ? ' on' : ''));
       b.type = 'button'; b.setAttribute('aria-pressed', s === S.sel ? 'true' : 'false');
       b.appendChild(el('span', 'dn', dayName(s)));
-      b.appendChild(el('span', 'dv', (m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate') + (m.sleep ? ' · slept ' + durText(m.sleep.asleep) : '')));
+      b.appendChild(el('span', 'dv', (m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate') + (m.sleep ? ' · slept ' + durText(m.sleep.asleep) : '') +
+        (m.hrv ? ' · HRV ' + m.hrv.avg : '') + (m.stress ? ' · stress ' + m.stress.avg : '') + (m.temp ? ' · skin ' + toF(m.temp.avg).toFixed(1) + ' °F' : '')));
       b.appendChild(el('span', 'ds', m.steps ? comma(m.steps) + ' steps' : ''));
       b.addEventListener('click', ev => {
         S.sel = s; S.pinned = s !== todayS(); renderDay(); b.blur(); renderWeek();
@@ -891,6 +1017,15 @@
     $('o2Note').textContent = !B.ready ? '' : !o ? 'The ring didn\'t say whether it can check blood oxygen on its own.'
       : o.enabled ? 'On: the ring checks your blood oxygen by itself, mostly while you sleep, and the page reads it with the rest of the log.'
       : 'Off: blood oxygen comes only from the Blood oxygen button.';
+    renderAuto('hrv', 'hrvAuto', 'hrvNote', {
+      on: 'On: the ring measures your HRV every half hour. The night\'s readings matter most: higher than your usual usually means well rested.',
+      off: 'Off: no HRV.', none: 'The ring didn\'t answer about HRV. Some of these rings need a newer firmware for it.' });
+    renderAuto('stress', 'stressAuto', 'stressNote', {
+      on: 'On: the ring scores your stress every half hour, from 0 to 100. Lower is calmer.',
+      off: 'Off: no stress score.', none: 'The ring didn\'t answer about stress.' });
+    renderAuto('temp', 'tempAuto', 'tempNote', {
+      on: 'On: the ring measures the skin of your finger through the day and night. The change from your usual is what counts.',
+      off: 'Off: no skin temperature.', none: 'This ring didn\'t answer about skin temperature, so it most likely has no temperature sensor.' });
     $('autoLive').checked = !!H.prefs.autoLive;
     const nick = $('nick');
     if (document.activeElement !== nick) nick.value = H.prefs.nick || '';
@@ -901,6 +1036,21 @@
       : EMBED ? 'Stays connected while The Landing is open, so Chrome asks you to pick the ring once each time you open the app, not each time you open Health.'
       : 'Chrome asks you to pick the ring each time this page opens. Open Health from The Landing (Check in, then Health) and it stays connected while the app is open.';
     $('flagsBox').hidden = auto || !hasBt();
+  }
+  function renderAuto(k, box, noteId, words) {
+    const o = S[AUTO[k].state], c = $(box);
+    c.disabled = !B.ready || !o;
+    if (document.activeElement !== c) c.checked = !!(o ? o.enabled : H.prefs[AUTO[k].pref]);
+    $(noteId).textContent = !B.ready ? '' : o === false ? words.none : !o ? '' : o.enabled ? words.on : words.off;
+  }
+  async function saveAuto(k, ev) {
+    const want = !!ev.target.checked;
+    if (!B.ready) { ev.target.checked = !want; return; }
+    ev.target.disabled = true;
+    const o = await autoSetting(k, want);
+    const what = { hrv: 'HRV', stress: 'stress', temp: 'skin temperature' }[k];
+    say(o && o.enabled === want ? (want ? 'The ring will check your ' + what + ' by itself.' : 'The ring won\'t check your ' + what + ' by itself.') : 'The ring didn\'t confirm the change. Try again in a moment.', !(o && o.enabled === want));
+    render();
   }
   async function saveNick() {
     const v = $('nick').value.replace(/\s+/g, ' ').trim().slice(0, 30);
@@ -921,7 +1071,9 @@
     const sent = Object.keys(H.sent).map(k => H.sent[k].at).sort((a, b) => b - a)[0];
     $('claudeNote').textContent = S.claude === 'unlinked'
       ? 'This phone isn\'t linked to The Landing yet, so the ring\'s numbers stay on this phone. Open The Landing here and link this phone to send them to Claude.'
-      : 'Each day\'s numbers go to Claude, sealed, with the rest of The Landing: the heart-rate log, resting heart rate, steps, and any live or blood oxygen readings. ' + (sent ? 'Last sent ' + whenText(sent) + '.' : 'Nothing sent yet.');
+      : 'Each day\'s numbers go to Claude, sealed, with the rest of The Landing: the heart-rate log, resting heart rate, steps, distance, calories, and any live or blood oxygen readings' +
+        (S.ringFields.length === LATER_FIELDS.length ? ', with sleep, HRV, stress and skin temperature. '
+          : '. Sleep, HRV, stress and skin temperature stay on this phone until the morning run is ready for them. ') + (sent ? 'Last sent ' + whenText(sent) + '.' : 'Nothing sent yet.');
   }
 
   function renderDetails() {
@@ -947,10 +1099,17 @@
         + ' · log setting ' + yes('setting') + (S.hrSet ? ' (' + (S.hrSet.enabled ? 'every ' + S.hrSet.minutes + ' min' : 'off') + ')' : '') + ' · logs ' + yes('logs') + ' · live ' + yes('live'),
       'Browser: ' + (navigator.userAgent || '').replace(/\s+/g, ' ').slice(0, 160),
       'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?') + (EMBED ? ' · opened over The Landing' : ''),
-      'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + (S.o2Set ? (S.o2Set.enabled ? 'on' : 'off') : '?') + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
+      'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + onOff(S.o2Set) + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
+      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature answer ' + S.tempRead.bytes + ' bytes)' : '') +
+        ' · today: ' + counts(todayS()) + ' · sent to Claude: ' + (S.ringFields.length ? S.ringFields.join(', ') : 'not the newer ones yet'),
       'Last blood oxygen try: ' + (H.o2last ? whenText(H.o2last.at) + ', ' + (H.o2last.got && H.o2last.got.length ? 'readings ' + H.o2last.got.join(' ') : 'no reading' + (H.o2last.err ? ' (ring said not sitting right)' : '')) : 'none yet'),
       (H.o2last && H.o2last.lines ? H.o2last.lines.join('\n') : ''),
       'Last messages:', S.log.slice(-24).join('\n') || '(none)'].join('\n');
+  }
+  const onOff = o => (o === false ? 'no answer' : o ? (o.enabled ? 'on' : 'off') : '?');
+  function counts(s) {
+    const x = H.days[s] || {}, n = a => (Array.isArray(a) ? a.filter(v => v > 0).length : 0);
+    return n(x.hrv) + ' HRV, ' + n(x.stress) + ' stress, ' + (Array.isArray(x.temp) ? x.temp.length : 0) + ' skin readings';
   }
   async function copyDetails() {
     const text = detailsText();
@@ -1095,16 +1254,28 @@
     const body = $('dayRows'); body.textContent = '';
     const m = summary(S.sel), x = H.days[S.sel] || {};
     const steps = Array.isArray(x.steps) ? x.steps : [];
+    /* the hour's half-hour readings (stress, HRV), as one number */
+    const hourOf = (a, lo, hi, hr) => { const v = (Array.isArray(a) ? a : []).slice(hr * 2, hr * 2 + 2).filter(n => n >= lo && n <= hi); return v.length ? Math.round(sum(v) / v.length) : null; };
+    const temps = Array.isArray(x.temp) ? x.temp : [];
+    const cols = [['Heart rate, bpm', true], ['Steps', true], ['Stress', !!m.stress], ['HRV, ms', !!halfHours(x.hrv, 5, 250, 0, 1440)], ['Skin, °F', temps.length > 0]];
+    const head = $('dayHead'); head.textContent = ''; head.appendChild(el('th', null, 'Hour'));
+    cols.forEach(c => { if (c[1]) { const th = el('th', null, c[0]); th.scope = 'col'; head.appendChild(th); } });
+    head.firstChild.scope = 'col';
     let any = false;
     for (let hr = 0; hr < 24; hr++) {
       const v = m.pts.filter(p => p[0] >= hr * 60 && p[0] < hr * 60 + 60).map(p => p[1]).concat(m.spot.filter(p => p[0] >= hr * 60 && p[0] < hr * 60 + 60).map(p => p[1]));
       const st = steps[hr] || 0;
-      if (!v.length && !st) continue;
+      const sc = hourOf(x.stress, 1, 100, hr), hv = hourOf(x.hrv, 5, 250, hr);
+      const tv = temps.filter(q => Math.floor(q[0] / 2) === hr).map(q => q[1]);
+      if (!v.length && !st && sc == null && hv == null && !tv.length) continue;
       any = true;
       const tr = el('tr');
       tr.appendChild(el('th', null, hourText(hr)));
       tr.appendChild(el('td', null, v.length ? Math.min.apply(null, v) + '–' + Math.max.apply(null, v) + ' (avg ' + Math.round(sum(v) / v.length) + ')' : '–'));
       tr.appendChild(el('td', null, st ? comma(st) : '–'));
+      if (cols[2][1]) tr.appendChild(el('td', null, sc == null ? '–' : String(sc)));
+      if (cols[3][1]) tr.appendChild(el('td', null, hv == null ? '–' : String(hv)));
+      if (cols[4][1]) tr.appendChild(el('td', null, tv.length ? toF(sum(tv) / tv.length).toFixed(1) : '–'));
       body.appendChild(tr);
     }
     $('tableWrap').hidden = !any;
@@ -1130,6 +1301,7 @@
     $('bWeek').addEventListener('click', () => sync(7));
     $('autoLive').addEventListener('change', e => { H.prefs.autoLive = !!e.target.checked; save(true); });
     $('o2Auto').addEventListener('change', saveO2);
+    ['hrv', 'stress', 'temp'].forEach(k => $(k + 'Auto').addEventListener('change', ev => saveAuto(k, ev)));
     $('bNick').addEventListener('click', saveNick);
     $('nick').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveNick(); } });
     $('bCopy').addEventListener('click', copyDetails);
@@ -1197,5 +1369,5 @@
   start();
 
   /* for the page's own checks; nothing here is needed by The Landing */
-  window.LandingHealth = { summary: summary, docFor: docFor, history: () => H, state: () => S };
+  window.LandingHealth = { summary: summary, docFor: docFor, signals: signals, history: () => H, state: () => S };
 })();

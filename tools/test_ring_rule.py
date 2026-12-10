@@ -24,6 +24,16 @@ cases = [
     ('an update', op({'steps': 5}, w='upd'), 'ring days are only ever sent whole from the phone'),
     ('a delete', {'id': 'abcdefgh1234', 'ts': now, 'w': 'del', 'p': 'ring/2026-12-09'}, 'ring days are only ever sent whole from the phone'),
     ('too big', op(dict(good, hr=[100] * 1440, spot=[[i, 70] for i in range(600)])), 'too big'),
+    # since Dec 10, 2026: the night, and the ring's own HRV, stress and skin temperature
+    ('a day with its night and the newer readings', op(dict(good, sleep={'start': -50, 'end': 410, 'asleep': 445, 'deep': 95, 'light': 255, 'rem': 95, 'awake': 15},
+                                                             hrv=[[0, 54], [30, 52]], stress=[[0, 18], [840, 72]], temp=[[0, 34.0], [30, 34.1]])), None),
+    ('a night with a field it does not know', op(dict(good, sleep={'start': -50, 'end': 410, 'naps': 1})), 'ring sleep'),
+    ('a night that ends after midnight', op(dict(good, sleep={'start': 0, 'end': 1500})), 'ring sleep'),
+    ('a night with no start', op(dict(good, sleep={'end': 410, 'asleep': 400})), 'ring sleep'),
+    ('an HRV that cannot be', op(dict(good, hrv=[[0, 900]])), 'ring hrv'),
+    ('a stress score over 100', op(dict(good, stress=[[0, 101]])), 'ring stress'),
+    ('a skin temperature in Fahrenheit', op(dict(good, temp=[[0, 93.2]])), 'ring temp'),
+    ('more than a day of half hours', op(dict(good, hrv=[[i, 50] for i in range(49)])), 'ring hrv'),
 ]
 bad = 0
 for name, o, want in cases:

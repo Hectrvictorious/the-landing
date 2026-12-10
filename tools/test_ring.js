@@ -183,4 +183,52 @@ t('the blood oxygen the ring measured by itself, an hour at a time', () => {
   assert.deepStrictEqual(Ring.oxygenDays(Uint8Array.from([0xbc, 0x2a, bad.length, 0, 0, 0].concat(bad)))[0].hours, []);
 });
 
+t('HRV, stress and skin temperature settings, as Gadgetbridge sends them', () => {
+  // stress 36 and HRV 38: read 1, write 2 and on or off; skin temperature 3A carries a 3 first
+  same(Ring.build.stressSettingsRead().slice(0, 3), [0x36, 1, 0]);
+  same(Ring.build.stressSettingsWrite(true).slice(0, 3), [0x36, 2, 1]);
+  same(Ring.build.hrvSettingsRead().slice(0, 3), [0x38, 1, 0]);
+  same(Ring.build.hrvSettingsWrite(false).slice(0, 3), [0x38, 2, 0]);
+  same(Ring.build.tempSettingsRead().slice(0, 4), [0x3a, 3, 1, 0]);
+  same(Ring.build.tempSettingsWrite(true).slice(0, 4), [0x3a, 3, 2, 1]);
+  assert.deepStrictEqual(Ring.read.hrvSettings(Ring.packet(0x38, [1, 1])), { enabled: true });
+  assert.deepStrictEqual(Ring.read.stressSettings(Ring.packet(0x36, [1, 0])), { enabled: false });
+  assert.deepStrictEqual(Ring.read.tempSettings(Ring.packet(0x3a, [3, 1, 1])), { enabled: true });
+  assert.strictEqual(Ring.read.tempSettings(Ring.packet(0x3a, [2, 1, 1])), null);
+  // the logs: stress takes no day, HRV takes the days ago as four bytes, low first
+  same(Ring.build.stressLog(), [0x37, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x37]);
+  same(Ring.build.hrvLog(2).slice(0, 6), [0x39, 2, 0, 0, 0, 0]);
+});
+
+t('a day of stress or HRV, a reading every half hour', () => {
+  const v = Array.from({ length: 48 }, (_, i) => (i % 5 === 4 ? 0 : 20 + i));
+  const r = Ring.halfHourReader();
+  assert.strictEqual(r.feed(Ring.packet(0x37, [0, 5, 30])), null);                         // the log is coming
+  assert.strictEqual(r.feed(Ring.packet(0x37, [1, 30].concat(v.slice(0, 12)))), null);       // twelve, from byte 3
+  assert.strictEqual(r.feed(Ring.packet(0x37, [2].concat(v.slice(12, 25)))), null);          // thirteen, from byte 2
+  assert.strictEqual(r.feed(Ring.packet(0x37, [3].concat(v.slice(25, 38)))), null);
+  const out = r.feed(Ring.packet(0x37, [4].concat(v.slice(38, 51))));
+  assert(out && out.done && out.any);
+  assert.deepStrictEqual(out.values, v);
+  assert.strictEqual(Ring.halfHourReader().feed(Ring.packet(0x39, [255])).none, true);      // no log
+  const half = Ring.halfHourReader(); half.feed(Ring.packet(0x39, [1, 30, 50]));
+  assert.strictEqual(half.partial().values[0], 50);                                          // the ring went quiet: keep what came
+  assert.strictEqual(Ring.halfHourReader().partial(), null);
+});
+
+t('skin temperature, on the hour and at half past', () => {
+  // r / 10 + 20 degrees Celsius: 140 is 34.0; 0 is no reading
+  const day = ago => [ago].concat(...Array.from({ length: 24 }, (_, h) => (h < 2 ? [140 + h, 0] : [0, 0])));
+  const body = day(1).concat(day(0));
+  const p = Uint8Array.from([0xbc, 0x25, body.length, 0, 0, 0].concat(body));
+  const days = Ring.tempDays(p);
+  assert.strictEqual(days.length, 2);
+  assert.deepStrictEqual(days[0], { ago: 1, halves: [[0, 34], [2, 34.1]] });
+  assert.strictEqual(days[1].ago, 0);
+  // a short answer (not one whole day: under 49 bytes) is no log, and readings that can't be skin are left out
+  assert.deepStrictEqual(Ring.tempDays(Uint8Array.from([0xbc, 0x25, 10, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9])), []);
+  const odd = [0, 30, 250].concat(new Array(46).fill(0));
+  assert.deepStrictEqual(Ring.tempDays(Uint8Array.from([0xbc, 0x25, odd.length, 0, 0, 0].concat(odd)))[0].halves, []);
+});
+
 console.log(n + ' checks passed');

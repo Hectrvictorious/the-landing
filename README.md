@@ -107,6 +107,20 @@ which is why this page lives only here.
   way other COLMI clients use (`69 03 01`); the way that worked is asked first next time. Everything the ring sends
   during the last try is kept under Ring details, so **Copy the details for Claude** shows what a ring that still says
   nothing did.
+- HRV, stress and skin temperature: rings that have them measure them by themselves once asked, and the page asks
+  the first time it meets one (stress `36 02 01`, HRV `38 02 01`, skin temperature `3A 03 02 01`, after reading each
+  setting with `36 01`, `38 01` and `3A 03 01`); The ring can turn each off, and the page remembers the choice. Stress
+  (`37`, today only) and HRV (`39` and how many days ago) come over the main channel as five pieces: a header, then
+  one value per half hour from midnight (12 in the first piece, 13 in each of the other three), 0 meaning none and a
+  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25`): for each day, how
+  many days ago, then two readings an hour, each tenths of a degree above 20 °C. Gadgetbridge lists temperature only
+  for the R05 and R09; the maker lists it for the COLMI Ring 2. A ring that doesn't answer a setting is left alone,
+  and The ring says so. Calories come with the steps.
+- **Worth a look** compares the day (for the night, the hours before waking) with the middle of the ring's own
+  previous 14 days, once it has five: skin 0.5 °C or more warmer overnight, resting heart rate 5 or more beats
+  higher, overnight HRV 20% or more lower. Two or more together get a short note that such changes often come a day
+  or two before a cold, with a plain line that it isn't a diagnosis. Blood oxygen under 90% in any of the ring's own
+  checks before 9 AM gets its own line. Until there are five nights, the page says how far along it is.
 - The ring can have a name of its own on the phone (The ring, Name). The Landing uses it everywhere; Chrome's list of
   rings still shows the name the ring was made with, which no app can change.
 - Live readings start the way the ring maker's own app (QRing) starts them, heart rate `69 01 00` and blood oxygen
@@ -121,8 +135,12 @@ which is why this page lives only here.
   the log), low, high and average, steps, distance, and any live or blood oxygen readings (the ring's own hourly
   checks go as the middle of each hour's low and high). Today's goes at most every two hours; a finished day goes
   once. Editions don't carry these back to the phone, which has its own copy. `landing_sync.py` takes in
-  `ring/<date>` only as a whole day with known fields and sensible numbers, so sleep stays on the phone until the
-  agent's tool (pinned by hash in the daily task) learns a sleep field.
+  `ring/<date>` only as a whole day with known fields and sensible numbers. Since December 10, 2026 it also knows
+  `sleep` (start and end in minutes from that day's midnight, an evening start being negative, and minutes asleep,
+  deep, light, REM and awake) and `hrv`, `stress` and `temp` as `[minute, value]` pairs (5 to 250 ms, 1 to 100, and
+  25 to 42 °C). The daily task runs the tool pinned by hash, and an older tool turns away a whole day with a field it
+  doesn't know, so the phone sends these only once the private page's `meta/config.ringFields` lists them
+  (`["sleep", "hrv", "stress", "temp"]`), which is set when the task's pinned tool is moved up to this one.
 - The COLMI Ring 2 names itself "COLMI Ring 2" (not R02_ and four letters) and speaks the same language. Once a
   phone pairs a ring in its own Bluetooth settings, as the QRing app does, the phone keeps it connected and Chrome
   can't see it, so until a ring's first good connection, and whenever Chrome's list closes with no ring picked, the

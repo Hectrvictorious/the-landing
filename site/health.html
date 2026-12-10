@@ -7,7 +7,7 @@
 <meta name="description" content="Heart rate, steps, sleep and blood oxygen from your ring.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261210T015338">
+<meta name="landing-build" content="20261210T025414">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -75,6 +75,10 @@ p { margin: 0; }
 .link { background: none; border: 0; padding: 6px 0; font-family: var(--font-display); font-weight: 600; font-size: 16px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 44px; text-align: left; }
 .notice { font-family: var(--font-ui); font-size: 14px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--ink-2); }
 .notice.bad { border-color: var(--bad); color: var(--ink); }
+/* "Worth a look": a night off this ring's usual. The words carry it; the edge only marks the box. */
+.look { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--ink-2); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-family: var(--font-ui); font-size: 15px; color: var(--ink-2); }
+.look ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.look li, .look p { margin: 0; }
 
 /* the live panel */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -163,7 +167,8 @@ p { margin: 0; }
 .set { display: flex; flex-direction: column; gap: 10px; font-family: var(--font-ui); font-size: 15px; color: var(--ink-2); }
 .set label { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .set select { font-size: 16px; min-height: 44px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px 10px; }
-.set input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--spruce); }
+.set input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--spruce); flex: none; margin: 0; }
+.set label.tick { flex-wrap: nowrap; align-items: flex-start; }
 
 /* details */
 .det { font-family: var(--font-ui); font-size: 14px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
@@ -223,6 +228,13 @@ p { margin: 0; }
   <section class="sec" aria-labelledby="dayH">
     <h2 class="h" id="dayH">Today</h2>
     <div class="stats" id="stats"></div>
+    <div class="look" id="lookBox" role="note" aria-labelledby="lookH" hidden>
+      <h3 class="h3" id="lookH">Worth a look</h3>
+      <ul id="lookList"></ul>
+      <p class="meta" id="lookNote"></p>
+      <p class="meta" id="lookWarn" hidden></p>
+    </div>
+    <p class="meta" id="learnNote" hidden></p>
     <h3 class="h3" id="sleepH">Sleep, last night</h3>
     <p class="meta" id="sleepNone">Connect your ring to read its sleep.</p>
     <div class="sleep" id="sleepBox" hidden>
@@ -237,7 +249,7 @@ p { margin: 0; }
     <p class="meta" id="dayNote"></p>
     <details class="daytable" id="tableWrap" hidden>
       <summary>The day as a table</summary>
-      <table><thead><tr><th scope="col">Hour</th><th scope="col">Heart rate, bpm</th><th scope="col">Steps</th></tr></thead><tbody id="dayRows"></tbody></table>
+      <table><thead><tr id="dayHead"><th scope="col">Hour</th><th scope="col">Heart rate, bpm</th><th scope="col">Steps</th></tr></thead><tbody id="dayRows"></tbody></table>
     </details>
   </section>
 
@@ -261,9 +273,16 @@ p { margin: 0; }
         <button class="btn" type="button" id="bHrSet" disabled>Save</button>
       </label>
       <p class="meta">More often fills in more of the day and uses a little more of the ring's battery.</p>
-      <label><input type="checkbox" id="o2Auto" disabled> Check my blood oxygen on its own, mostly while I sleep</label>
+      <label class="tick"><input type="checkbox" id="o2Auto" disabled> Check my blood oxygen on its own, mostly while I sleep</label>
       <p class="meta" id="o2Note"></p>
-      <label><input type="checkbox" id="autoLive"> Start live heart rate when this page opens</label>
+      <label class="tick"><input type="checkbox" id="hrvAuto" disabled> Check my heart rate variability (HRV) every half hour</label>
+      <p class="meta" id="hrvNote"></p>
+      <label class="tick"><input type="checkbox" id="stressAuto" disabled> Check my stress every half hour</label>
+      <p class="meta" id="stressNote"></p>
+      <label class="tick"><input type="checkbox" id="tempAuto" disabled> Check my skin temperature</label>
+      <p class="meta" id="tempNote"></p>
+      <p class="meta">Each one the ring checks on its own uses a little more of its battery.</p>
+      <label class="tick"><input type="checkbox" id="autoLive"> Start live heart rate when this page opens</label>
       <p class="meta" id="autoNote"></p>
       <details class="flags" id="flagsBox" hidden>
         <summary>Never pick the ring again (optional)</summary>
