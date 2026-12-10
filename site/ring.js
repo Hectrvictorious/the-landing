@@ -16,6 +16,10 @@
    settings (the QRing app does that), the phone keeps it connected and it stops showing itself to Chrome until it
    is forgotten there.
 
+   Sleep, and the blood oxygen the ring measures by itself, come over a second channel (the "large-data" one): one
+   request, then one long answer that may arrive in several pieces. Its layout is the one Gadgetbridge reads, which
+   the open-ring project (https://github.com/gabrielbsandim/open-ring) checked against a COLMI Ring 2 and the QRing app.
+
    Nothing personal is in this file. */
 (function (root) {
   'use strict';
@@ -35,8 +39,12 @@
     ['Da Fit channel', '0000feea-0000-1000-8000-00805f9b34fb'],
     ['FEE7 channel', '0000fee7-0000-1000-8000-00805f9b34fb']
   ];
-  const CMD = { SET_TIME: 1, BATTERY: 3, BLINK: 16, HR_LOG: 21, HR_SETTINGS: 22, PACKET_SIZE: 47, STEPS: 67, FIND: 80, LIVE: 105, LIVE_STOP: 106, NOTE: 115 };
+  const CMD = { SET_TIME: 1, BATTERY: 3, BLINK: 16, HR_LOG: 21, HR_SETTINGS: 22, SPO2_SETTINGS: 44, PACKET_SIZE: 47, STEPS: 67, FIND: 80, LIVE: 105, LIVE_STOP: 106, NOTE: 115 };
   const LIVE = { HEART_RATE: 1, SPO2: 3 };
+  /* The large-data channel: requests go to WRITE, answers come back on NOTIFY. */
+  const BIG = { SERVICE: 'de5bf728-d711-4e47-af26-65e3012a5dc7', WRITE: 'de5bf72a-d711-4e47-af26-65e3012a5dc7', NOTIFY: 'de5bf729-d711-4e47-af26-65e3012a5dc7', SLEEP: 0x27, SPO2: 0x2a };
+  /* Sleep stages, as the ring numbers them. */
+  const STAGE = { LIGHT: 2, DEEP: 3, REM: 4, AWAKE: 5 };
   /* What the ring says on its own (messages that start with 115): */
   const NOTE = { NEW_HR: 1, NEW_SPO2: 3, NEW_STEPS: 4, BATTERY: 12, ACTIVITY: 18 };
 
@@ -78,9 +86,15 @@
     /* A live reading starts the way the ring maker's own app (QRing) starts one: heart rate 69 01 00, blood oxygen
        69 03 25. Then nothing more is sent until the stop. A ring hears every start (and the "continue" some
        open-source clients send) as a new reading, and the newer rings warm up for 15 to 25 seconds before their first
-       number, so a reminder every few seconds would keep them warming up for ever. */
-    liveStart: kind => packet(CMD.LIVE, [kind, kind === LIVE.HEART_RATE ? 0 : 0x25]),
-    liveStop: kind => packet(CMD.LIVE_STOP, [kind, 0, 0])
+       number, so a reminder every few seconds would keep them warming up for ever. "how" overrides the third byte:
+       1 is the plain "start" that the open-source clients send, which some rings want instead. */
+    liveStart: (kind, how) => packet(CMD.LIVE, [kind, how != null ? how : kind === LIVE.HEART_RATE ? 0 : 0x25]),
+    liveStop: kind => packet(CMD.LIVE_STOP, [kind, 0, 0]),
+    /* whether the ring measures blood oxygen by itself (mostly at night), and turning that on or off */
+    spo2SettingsRead: () => packet(CMD.SPO2_SETTINGS, [1]),
+    spo2SettingsWrite: on => packet(CMD.SPO2_SETTINGS, [2, on ? 1 : 0]),
+    /* a request on the large-data channel: seven bytes, not sixteen, as Gadgetbridge sends it */
+    bigData: type => new Uint8Array([0xbc, type & 255, 0x01, 0x00, 0xff, 0x00, 0xff])
   };
 
   /* ---------- what the ring sends back ---------- */
@@ -90,6 +104,7 @@
        is still warming up; 1: the ring isn't sitting right on the finger; 2: a passing hiccup, wait for the next one */
     live: p => ({ kind: p[1], error: p[2], value: p[3] }),
     hrSettings: p => ({ enabled: p[2] === 1 ? true : p[2] === 2 ? false : null, minutes: p[3] }),
+    spo2Settings: p => ({ enabled: p[2] === 1 }),
     /* something the ring says without being asked: new readings are ready, its battery, or the day's running totals */
     note(p) {
       const kind = p[1];
@@ -150,7 +165,69 @@
     };
   }
 
-  const api = { SERVICE, WRITE, NOTIFY, OTHER_SERVICES, CMD, LIVE, NOTE, packet, checksumOk, bcd, unbcd, u32, be24, hex, clock, fromClock, build, read, hrLogReader, stepsReader };
+  /* ---------- the large-data channel ---------- */
+  /* An answer starts with bc, its kind, its length (two bytes, low first) and two check bytes; it is complete once
+     six plus that many bytes have come, in however many pieces Bluetooth splits it into. */
+  function bigReader() {
+    let buf = null, want = 0, got = 0;
+    return {
+      feed(chunk) {
+        if (!buf) {
+          if (!chunk || chunk.length < 6 || chunk[0] !== 0xbc) return null;
+          want = 6 + (chunk[2] | (chunk[3] << 8));
+          buf = new Uint8Array(want); got = 0;
+        }
+        const n = Math.min(chunk.length, want - got);
+        buf.set(chunk.subarray(0, n), got); got += n;
+        if (got < want) return null;
+        const out = buf; buf = null;
+        return out;
+      },
+      reset() { buf = null; }
+    };
+  }
+  const u16 = (p, at) => p[at] | (p[at + 1] << 8);
+
+  /* Sleep: how many nights, then for each night how many days ago it ended (0 is the night that ended this morning),
+     how many bytes describe it, when it started and ended (minutes after midnight; a start later than the end was
+     the evening before), then pairs of stage and minutes, in order. "start" comes back negative when it was the
+     evening before, so a night always runs from start to end. */
+  function sleepNights(p) {
+    const out = [];
+    if (!p || p.length < 7 || p[0] !== 0xbc || p[1] !== BIG.SLEEP || u16(p, 2) < 2) return out;
+    let i = 7;
+    for (let n = p[6]; n > 0 && i + 6 <= p.length; n--) {
+      const ago = p[i], bytes = p[i + 1], start = u16(p, i + 2), end = u16(p, i + 4);
+      const stages = [];
+      for (let j = 4, k = i + 6; j + 1 < bytes && k + 1 < p.length; j += 2, k += 2) if (p[k + 1]) stages.push([p[k], p[k + 1]]);
+      i += 2 + bytes;
+      if (start >= 1440 || end >= 1440 || start === end || !stages.length) continue;     // not a night: skip it
+      out.push({ ago: ago, start: start > end ? start - 1440 : start, end: end, stages: stages });
+    }
+    return out;
+  }
+
+  /* Blood oxygen the ring measured by itself: for each day, oldest first and today last, how many days ago it was,
+     then 24 pairs of lowest and highest, one pair an hour. 0 means it took none that hour. */
+  function oxygenDays(p) {
+    const out = [];
+    if (!p || p.length < 7 || p[0] !== 0xbc || p[1] !== BIG.SPO2) return out;
+    const len = u16(p, 2);
+    let i = 6, ago = -1;
+    while (ago !== 0 && i - 6 < len && i < p.length) {
+      ago = p[i]; i++;
+      const hours = [];
+      for (let h = 0; h < 24 && i + 1 < p.length; h++) {
+        const lo = p[i], hi = p[i + 1]; i += 2;
+        if (lo >= 70 && hi <= 100 && lo <= hi) hours.push([h, lo, hi]);
+        if (i - 6 >= len) break;
+      }
+      out.push({ ago: ago, hours: hours });
+    }
+    return out;
+  }
+
+  const api = { SERVICE, WRITE, NOTIFY, OTHER_SERVICES, CMD, LIVE, NOTE, BIG, STAGE, packet, checksumOk, bcd, unbcd, u32, be24, hex, clock, fromClock, build, read, hrLogReader, stepsReader, bigReader, sleepNights, oxygenDays };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Ring = api;
 })(typeof self !== 'undefined' ? self : this);

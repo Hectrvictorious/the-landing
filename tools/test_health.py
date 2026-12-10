@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Open the Health page in a real browser with a pretend ring (tools/mock_ring.js) and check that it works:
-it connects, passes every first-connection check, shows live heart rate, reads the logs, draws the day, measures
-blood oxygen, changes the ring's setting, and what it would send to Claude passes the agent's own rule.
-Also checks a ring that doesn't speak the COLMI language, a ring that ends each live session early, and a phone
-that isn't linked. Screenshots go to the folder given with --shots (light and dark).
+it connects, passes every first-connection check, shows live heart rate, reads the logs and the night's sleep, draws
+the day, measures blood oxygen (a second way when the first gives nothing), turns on the ring's own blood oxygen
+checks, takes a name for the ring, changes the ring's setting, and what it would send to Claude passes the agent's
+own rule. Also checks a ring that doesn't speak the COLMI language, a ring that ends each live session early, a ring
+with no large-data channel, a phone that isn't linked, and Health opened over The Landing's page in the app, where
+the ring stays connected after Health is closed. Screenshots go to the folder given with --shots (light and dark).
 
 Needs: pip install playwright, and Chrome or Chromium. Run: python3 tools/test_health.py [--shots DIR]"""
 import argparse, functools, http.server, json, os, pathlib, shutil, socketserver, sys, threading
@@ -38,9 +40,9 @@ def chrome():
     return None
 
 
-def open_page(browser, base, mode, scheme='light'):
+def open_page(browser, base, mode, scheme='light', test=None):
     ctx = browser.new_context(viewport={'width': 412, 'height': 915}, device_scale_factor=2, color_scheme=scheme)
-    ctx.add_init_script('window.__LANDING_TEST__ = { noSW: true }; window.__MOCK_RING__ = ' + json.dumps(mode) + ';\n' + MOCK)
+    ctx.add_init_script('window.__LANDING_TEST__ = ' + json.dumps(dict({'noSW': True}, **(test or {}))) + '; window.__MOCK_RING__ = ' + json.dumps(mode) + ';\n' + MOCK)
     page = ctx.new_page()
     errors = []
     page.on('console', lambda m: m.type == 'error' and errors.append(m.text))
@@ -50,9 +52,8 @@ def open_page(browser, base, mode, scheme='light'):
     return ctx, page, errors
 
 
-def main_card(browser, base):
-    """The main page's Check in view: in the phone app the card reads this phone's ring history and opens Health;
-    inside Claude (no LandingApp) it lists the days the phone has sent."""
+def landing_seed():
+    """A linked phone with one edition (today's) and a little ring history."""
     import base64, datetime
     from zoneinfo import ZoneInfo
     key = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
@@ -61,14 +62,26 @@ def main_card(browser, base):
     today = now.isoformat()
     yday = (now - datetime.timedelta(days=1)).isoformat()
     docs = {'days/' + today: {'date': today}, 'meta/config': {},
+            'areas/work': {'name': 'Work', 'order': 1}, 'areas/health': {'name': 'Health', 'order': 2},
             'ring/' + today: {'day': today, 'by': 'ring', 'rest': 57, 'low': 51, 'high': 128, 'steps': 3120, 'meters': 2400},
             'ring/' + yday: {'day': yday, 'by': 'ring', 'rest': 59, 'low': 53, 'high': 140, 'steps': 9050, 'meters': 7100}}
     edition = {'sid': 'S1', 'asOf': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'), 'folded': [], 'docs': docs}
     ring = {'v': 1, 'days': {today: {'sum': {'rest': 58, 'low': 52, 'high': 131, 'steps': 4210, 'meters': 3388}}}, 'device': {'name': 'R02_A1B2', 'synced': 1765300000000}}
-    seed = ('window.__LANDING_TEST__ = { noSW: true, relay: "http://127.0.0.1:9/", archive: "data/none.json", edition: "http://127.0.0.1:9/e.json" };'
+    return docs, edition, ring, key, today
+
+
+def seed_script(key, edition, ring):
+    return ('window.__LANDING_TEST__ = { noSW: true, relay: "http://127.0.0.1:9/", archive: "data/none.json", edition: "http://127.0.0.1:9/e.json" };'
             'localStorage.setItem("tl.key", JSON.stringify(' + json.dumps(key) + '));'
             'localStorage.setItem("tl.base", JSON.stringify(' + json.dumps(edition) + '));'
             'localStorage.setItem("tl.ring", JSON.stringify(' + json.dumps(ring) + '));')
+
+
+def main_card(browser, base):
+    """The main page's Check in view: in the phone app the card reads this phone's ring history and opens Health;
+    inside Claude (no LandingApp) it lists the days the phone has sent."""
+    docs, edition, ring, key, today = landing_seed()
+    seed = seed_script(key, edition, ring)
     for inside in (False, True):
         ctx = browser.new_context(viewport={'width': 412, 'height': 915})
         ctx.add_init_script(seed + ('Object.defineProperty(window, "LandingApp", { configurable: true, get() { return undefined; }, set(v) {} });' if inside else ''))
@@ -85,11 +98,65 @@ def main_card(browser, base):
             check(page.locator('[data-act="openhealth"]').count() == 0, 'no Open Health button ' + where + ' (no Bluetooth there)')
         else:
             check('Today: resting 58 · 52–131 bpm · 4,210 steps · 2.1 mi' in text, 'the Health card ' + where + ' shows today from this phone (' + text.replace('\n', ' ')[:90] + ')')
-            page.click('[data-act="openhealth"]')
-            page.wait_for_url('**/health.html', timeout=5000)
-            check(True, 'Open Health opens the Health page')
+            page.click('[data-act="nav"][data-id="life"]')
+            page.wait_for_selector('#area-health', timeout=5000)
+            check(page.locator('#area-health .ringmini [data-act="openhealth"]').count() == 1 and page.locator('#area-work .ringmini').count() == 0, 'Life shows the ring under Health, and only there')
+            check('resting 58' in page.inner_text('#area-health'), "and today's numbers with it")
+            page.click('[data-act="nav"][data-id="checkin"]')
+            page.wait_for_selector('#view-checkin [data-act="openhealth"]', timeout=5000)
+            first = page.evaluate("(() => { const s = document.querySelector('#view-checkin section.sec'); return s ? s.textContent.slice(0, 40) : ''; })()")
+            check(first.startswith('Health'), 'Health is the first section of Check in (' + first[:30] + ')')
+            page.click('#view-checkin [data-act="openhealth"]')
+            page.wait_for_selector('.hlayer iframe', state='visible', timeout=5000)
+            check(page.get_attribute('.hlayer iframe', 'src') == 'health.html', 'Open Health opens Health over the page')
+            page.wait_for_function('() => { const f = document.querySelector(".hlayer iframe"); return !!(f && f.contentWindow && f.contentWindow.LandingHealth); }', timeout=10000)
+            page.frame_locator('.hlayer iframe').locator('.back').click()
+            page.wait_for_selector('.hlayer', state='hidden', timeout=5000)
+            check(True, "Health's back link closes it")
         check(not errors, 'no errors on the main page ' + where + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
+
+
+def over_the_page(browser, base, shots=''):
+    """In the app, Health opens in a frame over The Landing's page. Closing it keeps the ring connected, so opening it
+    again needs no second pick from Chrome's list."""
+    docs, edition, ring, key, today = landing_seed()
+    ctx = browser.new_context(viewport={'width': 412, 'height': 915}, device_scale_factor=2)
+    ctx.add_init_script(seed_script(key, edition, {'v': 1, 'days': {}}) +
+                        # only in Health's frame (its first, blank document's window carries over to health.html)
+                        'if (window.top !== window) { window.__MOCK_RING__ = { name: "COLMI Ring 2", ring2: true };\n' + MOCK + '\n}')
+    page = ctx.new_page(); errors = []
+    # the main page's own syncing knocks on test addresses that aren't there (127.0.0.1:9, and data/none.json, a 404):
+    # that isn't Health's doing
+    page.on('console', lambda m: m.type == 'error' and '127.0.0.1:9/' not in m.text and 'status of 404' not in m.text and errors.append(m.text))
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + 'index.html#checkin')
+    page.wait_for_selector('#view-checkin [data-act="openhealth"]', timeout=10000)
+    page.click('#view-checkin [data-act="openhealth"]')
+    page.wait_for_selector('.hlayer iframe', state='visible', timeout=5000)
+    frame = page.frame_locator('.hlayer iframe')
+    fr = lambda: next(f for f in page.frames if f.url.endswith('/health.html'))
+    page.wait_for_function('() => { const f = document.querySelector(".hlayer iframe"); return !!(f && f.contentWindow && f.contentWindow.LandingHealth); }', timeout=10000)
+    frame.locator('#bConnect').click()
+    fr().wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=30000)
+    check(True, 'over the page, Health connects and goes live')
+    check(fr().evaluate('window.LandingApp === window.parent.LandingApp'), "and uses the page's own engine (no second sync)")
+    frame.locator('.back').click()
+    page.wait_for_selector('.hlayer', state='hidden', timeout=5000)
+    page.wait_for_timeout(800)
+    st = fr().evaluate('window.LandingHealth.state()')
+    check(st['state'] == 'ready' and st['away'], 'closing Health keeps the ring connected, out of sight')
+    check(fr().evaluate('window.__ringState.stops') >= 1, 'and stops the live reading while it is closed')
+    page.click('#view-checkin [data-act="openhealth"]')
+    page.wait_for_selector('.hlayer iframe', state='visible', timeout=5000)
+    fr().wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=30000)
+    check(fr().evaluate('window.__btRequests.length') == 1, "opening it again needs no second pick from Chrome's list")
+    page.go_back()
+    page.wait_for_selector('.hlayer', state='hidden', timeout=5000)
+    check(True, "the phone's back gesture closes Health")
+    check(page.is_visible('#view-checkin'), 'and leaves The Landing where it was')
+    check(not errors, 'no errors with Health over the page' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+    ctx.close()
 
 
 def main():
@@ -226,7 +293,75 @@ def main():
         check(ox == [[3, 0x25]], "blood oxygen starts once, the way the ring's own app starts it (69 03 25)")
         page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
         check(True, 'and live heart rate comes back after it')
+        # sleep and the ring's own blood oxygen checks, over the large-data channel
+        st = page.evaluate('window.__ringState')
+        asks = [a[:2] for a in st['bigAsks']]
+        check([0xbc, 0x27] in asks and [0xbc, 0x2a] in asks, 'asks the ring for its sleep and its own blood oxygen checks')
+        check(st['o2Writes'] == [1] and page.is_checked('#o2Auto'), "turns on the ring's own blood oxygen checks the first time")
+        page.wait_for_selector('#sleepBox', state='visible', timeout=5000)
+        check(page.inner_text('#sleepTotal') == '7 h 25 m', "shows last night's time asleep (" + page.inner_text('#sleepTotal') + ')')
+        check(page.inner_text('#sleepSpan') == 'asleep, 11:10 PM to 6:50 AM', 'and when it began and ended (' + page.inner_text('#sleepSpan') + ')')
+        key = page.inner_text('#sleepKey')
+        check('Deep 1 h 35 m' in key and 'Light 4 h 15 m' in key and 'REM 1 h 35 m' in key and 'Awake 15 m' in key, 'and each stage\'s total (' + key.replace('\n', ' ') + ')')
+        check(page.locator('#sleepChart rect').count() >= 10, 'the sleep timeline draws the stages')
+        box = page.locator('#sleepChart').bounding_box()
+        page.locator('#sleepChart').hover(position={'x': box['width'] * 0.3, 'y': 50})
+        check(page.is_visible('#tipSleep') and ' to ' in page.inner_text('#tipSleep'), 'the sleep timeline shows the stage under the pointer (' + page.inner_text('#tipSleep').replace('\n', ' ') + ')')
+        check('slept 7 h 25 m' in page.locator('#days .drow').nth(0).inner_text(), 'the week list says how long you slept')
+        hist = page.evaluate('window.LandingHealth.history()')
+        yday = sorted(hist['days'])[-2]
+        check(len(hist['days'][yday].get('o2h', [])) == 7, "the ring's own blood oxygen checks are kept by the hour (" + str(len(hist['days'][yday].get('o2h', []))) + ')')
+        doc = page.evaluate('(d => window.LandingHealth.docFor(d))(' + json.dumps(yday) + ')')
+        check(doc and len(doc.get('spo2', [])) == 7 and doc['spo2'][0] == [30, 96] and 'sleep' not in doc, "they go to Claude as blood oxygen readings, and sleep stays on the phone")
+        why = landing_sync.check_op({'id': 'testtesttest', 'ts': int(__import__('time').time() * 1000), 'w': 'set', 'p': 'ring/' + yday, 'd': doc}, {})
+        check(why is None, 'the agent would accept that day' + ('' if why is None else ' (refused: ' + why + ')'))
+        page.locator('#days .drow').nth(1).click()
+        check(page.is_visible('#sleepBox') and page.inner_text('#sleepH').startswith('Sleep, ') and page.inner_text('#sleepH').endswith(' night'), 'an earlier day shows its own night (' + page.inner_text('#sleepH') + ')')
+        check('Blood oxygen' in page.inner_text('#stats'), "and the blood oxygen the ring checked by itself")
+        page.locator('#days .drow').nth(0).click()
+        # a name for the ring
+        page.fill('#nick', 'Test Ring')
+        page.click('#bNick')
+        check(page.text_content('#ringName') == 'Test Ring', 'a name typed under The ring shows at the top')
+        check('Test Ring (COLMI Ring 2)' in page.inner_text('#details'), 'and in the ring details, with its own name')
+        if a.shots:
+            page.wait_for_timeout(300)
+            page.screenshot(path=os.path.join(a.shots, 'health-ring2.png'), full_page=True)
+        page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        check(page.text_content('#ringName') == 'Test Ring', 'and it is kept on the phone')
         check(not errors, 'no errors with a COLMI Ring 2' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- a ring that measures blood oxygen only when asked the plain way ----------
+        ctx, page, errors = open_page(browser, base, {'name': 'COLMI Ring 2', 'ring2': True, 'o2Plain': True}, test={'o2Try': 9000})
+        page.click('#bConnect')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=25000)
+        page.click('#bSpo2')
+        page.wait_for_function("() => /Blood oxygen \\d+%/.test(document.getElementById('say').textContent)", timeout=40000)
+        ox = [x for x in page.evaluate('window.__ringState.liveStarts') if x[0] == 3]
+        check(ox == [[3, 0x25], [3, 1]], 'when the first way gives nothing, it asks the plain way and gets a reading (' + str(ox) + ')')
+        check(page.evaluate('window.LandingHealth.history().prefs.o2How') == 1, 'and remembers the way that worked')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=25000)
+        page.click('#bSpo2')
+        page.wait_for_function("() => /Blood oxygen \\d+%/.test(document.getElementById('say').textContent) && window.__ringState.liveStarts.filter(x => x[0] === 3).length === 3", timeout=40000)
+        ox = [x for x in page.evaluate('window.__ringState.liveStarts') if x[0] == 3]
+        check(ox[-1] == [3, 1], 'next time it asks that way first')
+        check(not errors, 'no errors asking for blood oxygen two ways' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- a ring with no large-data channel, and no blood oxygen reading at all ----------
+        ctx, page, errors = open_page(browser, base, {'noBig': True, 'o2Never': True}, test={'o2Try': 5000})
+        page.click('#bConnect')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=25000)
+        check(page.inner_text('#sleepNone') == "This ring didn't share its sleep." and page.is_hidden('#sleepBox'), 'a ring with no large-data channel says it shared no sleep, and the rest works')
+        page.click('#bSpo2')
+        page.wait_for_function("() => /Copy the details/.test(document.getElementById('say').textContent)", timeout=30000)
+        check(True, 'no blood oxygen reading either way: it says so, and points to Copy the details')
+        det = page.inner_text('#details')
+        check('The last blood oxygen try' in det, 'the ring details keep the last blood oxygen try')
+        det = page.text_content('#details')
+        check('69 03 25' in det and '69 03 01' in det and '(×' in det, 'with what went back and forth, repeats counted')
+        check(not errors, 'no errors without a large-data channel' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
         # ---------- a ring Chrome can't see (asleep, or paired in the phone's Bluetooth settings) ----------
@@ -300,8 +435,9 @@ def main():
         check(True, 'a ring this phone has met connects without the chooser')
         check(not errors, 'no errors in dark mode' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
-        # ---------- The Landing's own Health card ----------
+        # ---------- The Landing's own Health card, and Health over the page ----------
         main_card(browser, base)
+        over_the_page(browser, base)
         browser.close()
     httpd.shutdown()
     print(('%d problems' % len(FAILS)) if FAILS else 'all Health checks passed')

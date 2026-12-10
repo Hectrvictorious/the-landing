@@ -1,13 +1,16 @@
 /* The Landing — Health.
 
    This page talks to a COLMI smart ring over Bluetooth, straight from Chrome, with no app of the ring maker's.
-   It shows the heart rate live, reads the ring's own logs (heart rate through the day, steps by the quarter hour),
-   keeps 30 days of them on this phone, and sends each day's numbers to Claude as a sealed tap, the same way every
-   other tap on The Landing travels (app.js). If this phone isn't linked to The Landing, the numbers stay here.
+   It shows the heart rate live, reads the ring's own logs (heart rate through the day, steps by the quarter hour,
+   sleep, and the blood oxygen it measures by itself), keeps 30 days of them on this phone, and sends each day's
+   numbers to Claude as a sealed tap, the same way every other tap on The Landing travels (app.js). If this phone
+   isn't linked to The Landing, the numbers stay here.
 
    It opens only on a device linked to The Landing (the owner's own phone and computer): anywhere else it shows a
-   short notice and never touches Bluetooth. Where Chrome allows it (its experimental web features turned on), it
-   finds a ring it already knows by itself and reconnects whenever the ring comes back in range.
+   short notice and never touches Bluetooth. In the app it opens over the main page, in a frame that stays alive when
+   it's closed (page.js), so the ring stays connected while the app is open: Chrome forgets a ring whenever the page
+   that picked it closes. Where Chrome allows it (two of its experimental settings on), it also finds a ring it already
+   knows by itself and reconnects whenever the ring comes back in range.
 
    The ring's language is in ring.js. Nothing personal is written in this file: what it learns stays on the phone,
    under "tl.ring", until it is sealed and sent. */
@@ -19,9 +22,12 @@
   const KEEP_DAYS = 30;
   const LIVE_LIMIT = 15 * 60000;   // a live session pauses itself after this long, to spare the ring's battery
   const QUIET = 6000;              // no word from the ring this long while live: its reading ended, start another
-  const SPO2_MAX = 60000;          // blood oxygen: give up after this long (the ring warms up for about 25 seconds)
+  const TEST = window.__LANDING_TEST__ || {};
+  const O2_TRY = TEST.o2Try || 40000;   // blood oxygen: how long one way of asking gets (the ring warms up for about 25 s)
   const SEND_EVERY = 2 * 3600e3;   // today's numbers go to Claude at most this often (finished days go once)
   const SVG = 'http://www.w3.org/2000/svg';
+  /* Opened over The Landing's own page (page.js), not as a page of its own. */
+  const EMBED = (() => { try { return window.parent !== window && !!window.parent.LandingHealthLayer; } catch (e) { return false; } })();
 
   /* ---------- small helpers ---------- */
   const store = {
@@ -41,6 +47,8 @@
   const dayName = s => { const t = todayS(); if (s === t) return 'Today'; if (s === addDays(t, -1)) return 'Yesterday'; const d = dateOf(s); return WD[d.getDay()] + ' ' + MO[d.getMonth()] + ' ' + d.getDate(); };
   const whenText = ms => { if (!ms) return ''; const d = new Date(ms), s = ymd(d); const t = clockText(minuteOf(d)); return s === todayS() ? 'today at ' + t : s === addDays(todayS(), -1) ? 'yesterday at ' + t : dayName(s) + ' at ' + t; };
   const comma = n => Math.round(n).toLocaleString('en-US');
+  const durText = min => { const m = Math.round(min); return m < 60 ? m + ' m' : Math.floor(m / 60) + ' h ' + pad(m % 60) + ' m'; };
+  const pause = ms => new Promise(r => setTimeout(r, ms));
   const toMiles = m => m / 1609.344;
   const sum = a => a.reduce((x, y) => x + (y || 0), 0);
   const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
@@ -58,9 +66,12 @@
     out.device = out.device && typeof out.device === 'object' ? out.device : {};
     out.sent = out.sent && typeof out.sent === 'object' ? out.sent : {};
     out.prefs = Object.assign({ autoLive: true }, out.prefs && typeof out.prefs === 'object' ? out.prefs : {});
+    if (typeof out.prefs.nick !== 'string') delete out.prefs.nick;
     return out;
   }
   const H = load();
+  /* what the page calls the ring: the name the owner gave it, else the name it gives itself */
+  const ringLabel = () => H.prefs.nick || H.device.name || 'your ring';
   let saveT = 0;
   function save(now) {
     clearTimeout(saveT);
@@ -74,6 +85,8 @@
         if (!H.days[k]) continue;
         const m = summary(k);
         H.days[k].sum = { rest: m.rest, low: m.low, high: m.high, steps: m.steps, meters: Math.round(m.meters) };
+        if (m.sleep) H.days[k].sum.slept = m.sleep.asleep;
+        if (m.o2) H.days[k].sum.o2 = m.o2.avg;
       }
       if (!store.set('ring', H)) say('This phone is out of room to keep the ring\'s history.', true);
     };
@@ -101,13 +114,39 @@
     const steps = Math.max(Array.isArray(r.steps) ? sum(r.steps) : 0, tot ? tot.steps : 0);
     const meters = Math.max(Array.isArray(r.meters) ? sum(r.meters) : 0, tot ? tot.meters : 0);
     const kcal = Math.max(Array.isArray(r.kcal) ? sum(r.kcal) : 0, tot ? tot.kcal : 0);
+    const sleep = sleepOf(r), o2 = oxygenOf(r);
     return {
       pts: pts, spot: spot, range: range, n: all.length,
       rest: rest === null ? null : Math.round(rest),
       low: all.length ? Math.min.apply(null, all) : null, high: all.length ? Math.max.apply(null, all) : null,
       avg: all.length ? Math.round(sum(all) / all.length) : null,
-      steps: steps, meters: meters, kcal: Math.round(kcal), any: all.length > 0 || steps > 0
+      steps: steps, meters: meters, kcal: Math.round(kcal), sleep: sleep, o2: o2,
+      any: all.length > 0 || steps > 0 || !!sleep || !!o2
     };
+  }
+  /* The night that ended on this day, from the ring: when it began and ended (minutes from this day's midnight, so
+     an evening start is negative) and its stages in order, cut off at the end the ring gave. */
+  function sleepOf(r) {
+    const n = r && r.sleep;
+    if (!n || !Array.isArray(n.st) || !(n.end > n.start)) return null;
+    const out = { start: n.start, end: n.end, parts: [], deep: 0, light: 0, rem: 0, awake: 0, asleep: 0 };
+    let at = n.start;
+    n.st.forEach(p => {
+      const kind = p[0] === R.STAGE.DEEP ? 'deep' : p[0] === R.STAGE.LIGHT ? 'light' : p[0] === R.STAGE.REM ? 'rem' : p[0] === R.STAGE.AWAKE ? 'awake' : '';
+      const len = Math.max(0, Math.min(p[1], n.end - at));
+      if (kind && len > 0) { out.parts.push([kind, at, len]); out[kind] += len; }
+      at += p[1];
+    });
+    out.asleep = out.deep + out.light + out.rem;
+    return out.asleep > 0 ? out : null;
+  }
+  /* Blood oxygen for a day: the ring's own hourly checks (lowest and highest each hour) and any taken here. */
+  function oxygenOf(r) {
+    const v = [];
+    (Array.isArray(r && r.o2h) ? r.o2h : []).forEach(h => { if (h[1] >= 70 && h[2] <= 100) v.push(h[1], h[2]); });
+    (Array.isArray(r && r.spo2) ? r.spo2 : []).forEach(p => { if (p[1] >= 70 && p[1] <= 100) v.push(p[1]); });
+    if (!v.length) return null;
+    return { low: Math.min.apply(null, v), high: Math.max.apply(null, v), avg: Math.round(sum(v) / v.length), n: v.length };
   }
 
   /* ---------- the page's state ---------- */
@@ -116,6 +155,8 @@
     sel: todayS(), pinned: false,
     battery: null,         // { level, charging, at }
     hrSet: null,           // { enabled, minutes }
+    o2Set: null,           // { enabled }: whether the ring measures blood oxygen by itself
+    away: false,           // Health is closed over The Landing's page (its frame stays, out of sight)
     services: [],
     checks: {},            // name -> true / false / undefined
     syncing: false, lastSync: 0,
@@ -129,12 +170,15 @@
   let sayT = 0;
   function say(text, bad) { const e = $('say'); e.textContent = text || ''; e.classList.toggle('bad', !!bad); clearTimeout(sayT); if (text && !bad) sayT = setTimeout(() => { if (e.textContent === text) e.textContent = ''; }, 12000); }
   function note(dir, p) {
+    traceO2(dir, p);
     S.log.push((dir === 'in' ? 'in  ' : 'out ') + R.hex(p));
     if (S.log.length > 40) S.log.splice(0, S.log.length - 40);
   }
 
   /* ---------- Bluetooth ---------- */
-  const B = { dev: null, server: null, tx: null, rx: null, ready: false, wq: Promise.resolve(), cq: Promise.resolve(), waiters: [] };
+  const B = { dev: null, server: null, tx: null, rx: null, ready: false, wq: Promise.resolve(), cq: Promise.resolve(), waiters: [], big: null, bq: Promise.resolve(), bigWait: null };
+  /* out of sight: the phone's screen is off, the app is in the background, or Health is closed over The Landing */
+  const away = () => document.hidden || S.away;
   const hasBt = () => !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
   function explain(e) {
     const n = e && e.name;
@@ -202,10 +246,10 @@
     });
   }
   async function comeBack(first) {
-    if (S.locked || !B.dev || B.ready || S.state === 'connecting' || document.hidden) return;
+    if (S.locked || !B.dev || B.ready || S.state === 'connecting' || away()) return;
     if (first) say('Looking for your ring…');
     const r = await watchFor(B.dev, first ? 12000 : 0);
-    if (r === 'seen' || r === 'unsupported') { if (!B.ready && S.state !== 'connecting' && !document.hidden) connect(true); return; }
+    if (r === 'seen' || r === 'unsupported') { if (!B.ready && S.state !== 'connecting' && !away()) connect(true); return; }
     if (r === 'quiet') { say('Your ring isn\'t in range right now. It connects by itself when it is, while this page is open.'); renderTop(); comeBack(false); }
   }
   const canWatch = () => !!(B.dev && typeof B.dev.watchAdvertisements === 'function');
@@ -227,11 +271,12 @@
       B.rx = await svc.getCharacteristic(R.NOTIFY);
       B.rx.addEventListener('characteristicvaluechanged', heard);
       await B.rx.startNotifications();
+      await openBig();
       B.ready = true; S.state = 'ready'; S.autoFails = 0; S.missed = false; render();
       await details();
       await firstWords();
       await sync(3);
-      if (H.prefs.autoLive && !document.hidden) liveStart();
+      if (H.prefs.autoLive && !away()) liveStart();
     } catch (e) {
       B.ready = false; S.state = 'off'; render();
       try { if (B.dev.gatt.connected) B.dev.gatt.disconnect(); } catch (err) { /* already gone */ }
@@ -246,10 +291,11 @@
     if (L.on) { L.on = false; clearInterval(L.timer); keepMinute(); }
     if (O.done) O.done();                       // a blood oxygen reading under way ends with what it has
     B.waiters.splice(0).forEach(w => { clearTimeout(w.timer); w.done(w.partial ? w.partial() : null); });
+    if (B.bigWait) B.bigWait.cancel();
     render();
-    if (!was || document.hidden) return;
+    if (!was || away()) return;
     if (canWatch()) { say('The ring dropped the connection. It reconnects by itself when it\'s back in range.'); setTimeout(() => comeBack(false), 1000); }
-    else { say('The ring dropped the connection. Trying again…'); setTimeout(() => { if (!B.ready && B.dev && !document.hidden) connect(true); }, 2000); }
+    else { say('The ring dropped the connection. Trying again…'); setTimeout(() => { if (!B.ready && B.dev && !away()) connect(true); }, 2000); }
   }
   async function details() {
     try {
@@ -287,6 +333,45 @@
     return run;
   }
   const drop = w => { const i = B.waiters.indexOf(w); if (i >= 0) B.waiters.splice(i, 1); };
+
+  /* The large-data channel, for sleep and the blood oxygen the ring measures by itself. A ring without it still does
+     everything else. */
+  async function openBig() {
+    B.big = null;
+    try {
+      const svc = await B.server.getPrimaryService(R.BIG.SERVICE);
+      const tx = await svc.getCharacteristic(R.BIG.WRITE), rx = await svc.getCharacteristic(R.BIG.NOTIFY);
+      rx.addEventListener('characteristicvaluechanged', heardBig);
+      await rx.startNotifications();
+      B.big = { tx: tx, rx: rx };
+    } catch (e) { B.big = null; }
+  }
+  function heardBig(ev) {
+    const dv = ev.target.value;
+    const p = new Uint8Array(dv.buffer.slice(dv.byteOffset, dv.byteOffset + dv.byteLength));
+    S.log.push('big in  ' + R.hex(p.subarray(0, 20)) + (p.length > 20 ? ' … (' + p.length + ' bytes)' : ''));
+    if (S.log.length > 40) S.log.splice(0, S.log.length - 40);
+    if (B.bigWait) B.bigWait.feed(p);
+  }
+  /* One request at a time; the answer is put together from its pieces. Nothing back for a while: null. */
+  function askBig(type, ms) {
+    if (!B.big) return Promise.resolve(null);
+    const run = B.bq.then(() => new Promise(resolve => {
+      const rd = R.bigReader();
+      let timer = 0;
+      const done = v => { clearTimeout(timer); if (B.bigWait === w) B.bigWait = null; resolve(v); };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => done(null), ms || 6000); };
+      const w = { feed: chunk => { const p = rd.feed(chunk); if (p && p[1] === type) done(p); else arm(); }, cancel: () => done(null) };
+      B.bigWait = w; arm();
+      const req = R.build.bigData(type);
+      S.log.push('big out ' + R.hex(req));
+      const big = B.big;
+      Promise.resolve().then(() => (big.tx.properties && big.tx.properties.write === false && big.tx.writeValueWithoutResponse ? big.tx.writeValueWithoutResponse(req)
+        : big.tx.writeValueWithResponse ? big.tx.writeValueWithResponse(req) : big.tx.writeValue(req))).catch(() => done(null));
+    }));
+    B.bq = run.catch(() => {});
+    return run;
+  }
 
   function heard(ev) {
     const dv = ev.target.value;
@@ -330,8 +415,24 @@
     const h = await ask(R.build.hrSettingsRead(), p => (p[1] === 2 ? null : R.read.hrSettings(p)), 2500);
     S.checks.setting = !!h;
     if (h) S.hrSet = h;
+    await oxygenSetting();
     H.device.seen = Date.now(); save();
     render();
+  }
+  /* Whether the ring measures blood oxygen by itself. The first time a ring says it doesn't, the page turns it on, the
+     way the ring maker's app offers to: then the night's readings come in with the rest of the log. "The ring" below
+     can turn it off again, and the page remembers that choice. */
+  const readO2Set = () => ask(R.build.spo2SettingsRead(), p => (p[1] === 2 ? null : R.read.spo2Settings(p)), 2500);
+  async function oxygenSetting(want) {
+    let o = await readO2Set();
+    const goal = want != null ? want : H.prefs.o2Auto == null && o && !o.enabled ? true : null;
+    if (goal != null && (!o || o.enabled !== goal)) {
+      const ok = await ask(R.build.spo2SettingsWrite(goal), () => true, 2500);
+      const again = await readO2Set();
+      o = again || (ok ? { enabled: goal } : o);
+    }
+    if (o) { S.o2Set = o; if (H.prefs.o2Auto == null || want != null) H.prefs.o2Auto = o.enabled; save(); }
+    return o;
   }
 
   /* ---------- reading the ring's logs ---------- */
@@ -361,6 +462,23 @@
     });
     return true;
   }
+  /* The last week's nights, each filed under the day it ended. */
+  async function readSleep() {
+    const p = await askBig(R.BIG.SLEEP, 6000);
+    if (!p) return false;
+    const t = todayS();
+    R.sleepNights(p).forEach(n => { if (n.ago < KEEP_DAYS) rec(addDays(t, -n.ago)).sleep = { start: n.start, end: n.end, st: n.stages.slice(0, 200) }; });
+    S.sleepRead = Date.now();
+    return true;
+  }
+  /* The blood oxygen the ring measured by itself, an hour at a time. */
+  async function readOxygenLog() {
+    const p = await askBig(R.BIG.SPO2, 6000);
+    if (!p) return false;
+    const t = todayS();
+    R.oxygenDays(p).forEach(d => { if (d.hours.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).o2h = d.hours; });
+    return true;
+  }
   async function sync(days, quiet) {
     if (!B.ready || S.syncing) return;
     S.syncing = true; renderTop();
@@ -375,13 +493,14 @@
         if (await readSteps(i)) got = true;
       }
       S.checks.logs = got;
+      if (B.ready && B.big) { await readSleep(); await readOxygenLog(); }
       S.lastSync = Date.now(); H.device.synced = S.lastSync;
       save(true);
       if (!quiet) say(got ? '' : 'The ring didn\'t send its log this time. It will try again next time the page opens.');
     } finally {
       S.syncing = false;
       render();
-      if (wasLive && B.ready && !document.hidden) liveStart();
+      if (wasLive && B.ready && !away()) liveStart();
       send();
     }
   }
@@ -445,8 +564,11 @@
   /* ---------- blood oxygen, one reading at a time ----------
      Like the ring maker's app: one start, then the ring sends zeros while it warms up (about 25 seconds on the newer
      rings), then readings that go back and forth between two close numbers. The page keeps the middle one of the first
-     few, about four seconds' worth, and never interrupts the warm-up. */
-  const O = { on: false, vals: [], done: null, heard: 0, err: 0, run: 0 };
+     few, about four seconds' worth, and never interrupts the warm-up. A ring that gives nothing the first way is
+     asked once more the plain way other COLMI rings take (69 03 01); the way that worked is remembered. Everything
+     the ring sends meanwhile is kept for "Copy the details for Claude", so a ring that still says nothing can be
+     worked out. */
+  const O = { on: false, vals: [], done: null, heard: 0, err: 0, run: 0, how: 0, t0: 0, trace: [] };
   function oxygenHeard(r) {
     if (!O.on) return;
     O.heard = Date.now();
@@ -457,33 +579,54 @@
     if (O.vals.length === 1) { const run = O.run; setTimeout(() => { if (O.run === run && O.done) O.done(); }, 4000); }
     if (O.vals.length >= 6 && O.done) O.done();
   }
+  /* what went back and forth during the last try, with the seconds since it began; repeats are counted, not listed */
+  function traceO2(dir, p) {
+    if (!O.on || (p[0] & 127) === R.CMD.NOTE) return;
+    const line = (dir === 'in' ? 'in  ' : 'out ') + R.hex(p);
+    const last = O.trace[O.trace.length - 1];
+    if (last && last.line === line) { last.n++; return; }
+    if (O.trace.length < 60) O.trace.push({ s: ((Date.now() - O.t0) / 1000).toFixed(1), line: line, n: 1 });
+  }
   async function oxygen() {
     if (!B.ready || O.on) return;
     const wasLive = L.on;
     if (wasLive) await liveStop('', true);
-    O.on = true; O.vals = []; O.err = 0; O.heard = Date.now(); O.run++; renderTop();
+    O.on = true; O.vals = []; O.err = 0; O.run++; O.t0 = Date.now(); O.trace = []; renderTop();
     say('Measuring blood oxygen. Rest your hand and keep it still, about 30 seconds…');
-    await write(R.build.liveStart(R.LIVE.SPO2)).catch(() => {});
-    await new Promise(res => {
-      let over = false, asked = 1;
-      const finish = () => { if (over) return; over = true; clearInterval(watch); clearTimeout(cap); O.done = null; res(); };
-      // a ring that says nothing at all didn't hear the start: ask once more
-      const watch = setInterval(() => { if (Date.now() - O.heard > 8000 && asked < 2) { asked++; O.heard = Date.now(); write(R.build.liveStart(R.LIVE.SPO2)).catch(() => {}); } }, 1000);
-      const cap = setTimeout(finish, SPO2_MAX);
-      O.done = finish;
-    });
+    await pause(1000);                            // the ring finishes the heart-rate reading it was in
+    const first = H.prefs.o2How === 1 ? 1 : 0x25;
+    const ways = [first, first === 1 ? 0x25 : 1];
+    for (let t = 0; t < ways.length && B.ready && !O.vals.length; t++) {
+      if (t) {
+        await write(R.build.liveStop(R.LIVE.SPO2)).catch(() => {});
+        await pause(1000);
+        if (!B.ready) break;
+        say('No reading yet. Asking the ring another way. Keep still, about 30 seconds more…');
+      }
+      O.how = ways[t]; O.heard = Date.now();
+      await write(R.build.liveStart(R.LIVE.SPO2, ways[t])).catch(() => {});
+      await new Promise(res => {
+        let over = false;
+        const finish = () => { if (over) return; over = true; clearTimeout(cap); O.done = null; res(); };
+        const cap = setTimeout(finish, O2_TRY);
+        O.done = finish;
+      });
+    }
     O.on = false;
     await write(R.build.liveStop(R.LIVE.SPO2)).catch(() => {});
+    const d = new Date();
     if (O.vals.length) {
       const v = O.vals.slice().sort((a, b) => a - b)[Math.floor(O.vals.length / 2)];
-      const d = new Date(); const x = rec(ymd(d));
-      x.spo2 = (x.spo2 || []).concat([[minuteOf(d), v]]).slice(-48);
-      save(true);
+      const x = rec(ymd(d));
+      x.spo2 = (x.spo2 || []).concat([[minuteOf(d), v]]).slice(-24);
+      H.prefs.o2How = O.how;
       say('Blood oxygen ' + v + '%.');
     } else say(O.err ? 'The ring wasn\'t sitting right for a reading. Snug it on your finger, rest your hand on something, and try again.'
-      : 'The ring couldn\'t get a blood oxygen reading. Snug it on your finger, rest your hand, and try again.', true);
+      : 'The ring didn\'t give a blood oxygen reading. Snug it on your finger and rest your hand. If it happens again, tap "Copy the details for Claude" at the bottom and paste them to Claude.', true);
+    H.o2last = { at: d.getTime(), got: O.vals.length ? O.vals.slice(0, 6) : [], err: O.err, lines: O.trace.map(q => q.s + 's ' + q.line + (q.n > 1 ? ' (×' + q.n + ')' : '')) };
+    save(true);
     render(); send();
-    if (wasLive && B.ready && !document.hidden) liveStart();
+    if (wasLive && B.ready && !away()) liveStart();
   }
 
   /* ---------- the heart-rate log setting ---------- */
@@ -501,7 +644,7 @@
   function docFor(s) {
     const x = H.days[s]; if (!x) return null;
     const m = summary(s);
-    if (!m.any) return null;
+    if (!m.n && !m.steps && !m.o2) return null;        // nothing the agent takes (a night alone stays here)
     const d = { day: s, by: 'ring', at: new Date().toISOString() };
     if (x.hr && Array.isArray(x.hr.v) && x.hr.v.length) { d.range = x.hr.range; d.hr = x.hr.v.slice(0, 288); }
     if (m.rest != null) d.rest = m.rest;
@@ -510,7 +653,10 @@
     if (m.kcal) d.kcal = m.kcal;
     if (Array.isArray(x.steps)) d.stepsByHour = x.steps.slice(0, 24);
     if (x.spot && x.spot.length) d.spot = x.spot.slice(-96);
-    if (x.spo2 && x.spo2.length) d.spo2 = x.spo2.slice(-24);
+    /* blood oxygen: readings taken here, and the ring's own hourly checks as the middle of each hour's low and high.
+       Sleep stays on this phone for now: The Landing's agent takes only the fields it already knows. */
+    const o2 = (Array.isArray(x.o2h) ? x.o2h : []).map(h => [h[0] * 60 + 30, Math.round((h[1] + h[2]) / 2)]).concat(Array.isArray(x.spo2) ? x.spo2.slice(-24) : []);
+    if (o2.length) d.spo2 = o2.sort((a, b) => a[0] - b[0]).slice(-48);
     if (s === todayS() && S.battery) d.battery = S.battery.level;
     if (H.device.fw) d.fw = String(H.device.fw).slice(0, 40);
     while (JSON.stringify(d).length > 8500 && d.spot && d.spot.length > 4) d.spot = d.spot.filter((_, i) => i % 2 === 0);
@@ -553,7 +699,7 @@
 
   function renderTop() {
     const ready = B.ready, now = Date.now();
-    $('ringName').textContent = H.device.name || 'your ring';
+    $('ringName').textContent = ringLabel();
     const fresh = L.on && L.value && now - L.valueAt < 5000;
     const n = $('num');
     const big = fresh ? L.value : (L.value && now - L.valueAt < (L.on ? 60000 : 600000) ? L.value : null);
@@ -620,6 +766,7 @@
     box.appendChild(stat('Low to high', m.low != null ? m.low + '–' + m.high : '–', m.low != null ? 'bpm' : ''));
     box.appendChild(stat('Steps', comma(m.steps)));
     box.appendChild(stat('Miles', m.meters ? toMiles(m.meters).toFixed(1) : '0'));
+    if (m.o2) box.appendChild(stat(m.o2.low < m.o2.high ? 'Blood oxygen, ' + m.o2.low + '–' + m.o2.high + '%' : 'Blood oxygen', String(m.o2.avg), '%'));
   }
   function renderDay() {
     const s = S.sel, m = summary(s), x = H.days[s] || {};
@@ -630,10 +777,81 @@
     if (x.read) bits.push('read from the ring ' + whenText(x.read));
     if (m.rest != null) bits.push('resting is the lowest half hour of the log');
     if (!x.hr && s === todayS() && S.hrSet && S.hrSet.enabled === false) bits.push('The ring isn\'t logging heart rate on its own. Turn it on under The ring, below');
+    if (m.o2 && x.o2h && x.o2h.length) bits.push('blood oxygen includes the ring\'s own checks, mostly at night');
     if (!m.any) bits.push(B.ready ? 'Nothing from the ring for this day yet' : 'Connect your ring to fill this in');
     $('dayNote').textContent = bits.length ? bits.join(' · ') + '.' : '';
-    drawDay(); drawSteps(); renderTable();
+    renderSleep(); drawDay(); drawSteps(); renderTable();
   }
+
+  /* ---------- sleep ----------
+     The night that ended on the chosen day, as the ring scored it: time asleep, when it began and ended, and its
+     stages as a timeline, one row per stage (awake at the top, deep at the bottom), coloured from light to dark by
+     how deep the stage is. The legend under it gives each stage's total. */
+  const STAGES = [['awake', 'Awake'], ['rem', 'REM'], ['light', 'Light'], ['deep', 'Deep']];
+  const SL = { parts: [], X: null, at: -1 };
+  function renderSleep() {
+    const s = S.sel, x = H.days[s] || {}, m = sleepOf(x);
+    const box = $('sleepBox');
+    const evening = WD[dateOf(addDays(s, -1)).getDay()];
+    $('sleepH').textContent = s === todayS() ? 'Sleep, last night' : 'Sleep, ' + evening + ' night';
+    $('sleepNone').hidden = !!m;
+    box.hidden = !m;
+    if (!m) {
+      $('sleepNone').textContent = !B.ready && !x.sleep ? 'Connect your ring to read its sleep.' : B.big === null && B.ready ? 'This ring didn\'t share its sleep.' : 'No sleep from the ring for this night.';
+      SL.parts = []; return;
+    }
+    $('sleepTotal').textContent = durText(m.asleep);
+    $('sleepSpan').textContent = 'asleep, ' + clockText((m.start + 1440) % 1440) + ' to ' + clockText(m.end);
+    const key = $('sleepKey'); key.textContent = '';
+    STAGES.slice().reverse().forEach(st => {
+      const sp = el('span'); sp.appendChild(el('i', 'key k-' + st[0]));
+      sp.appendChild(document.createTextNode(st[1] + ' ' + durText(m[st[0]])));
+      key.appendChild(sp);
+    });
+    drawSleep(m);
+  }
+  function drawSleep(m) {
+    const svg = $('sleepChart'); svg.textContent = '';
+    const w = W('sleepChart'), padL = 50, padR = 8, padT = 4, row = 22, padB = 22, h = padT + row * 4 + padB;
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    svg.parentElement.style.height = h + 'px';
+    const span = Math.max(1, m.end - m.start);
+    const X = min => padL + ((min - m.start) / span) * (w - padL - padR);
+    const rowOf = k => STAGES.findIndex(st => st[0] === k);
+    STAGES.forEach((st, i) => {
+      const t = sv('text', { x: 0, y: padT + i * row + row / 2 + 4, class: 'chart-t' }); t.textContent = st[1]; svg.appendChild(t);
+      svg.appendChild(sv('line', { x1: padL, x2: w - padR, y1: padT + i * row + row / 2 + 0.5, y2: padT + i * row + row / 2 + 0.5, class: 'chart-g' }));
+    });
+    // whole hours along the bottom, every hour or every two
+    const every = span > 8 * 60 ? 120 : 60;
+    for (let t = Math.ceil(m.start / every) * every; t <= m.end; t += every) {
+      const lx = X(t);
+      if (lx < padL + 14 || lx > w - padR - 14) continue;
+      const l = sv('text', { x: lx, y: h - 6, 'text-anchor': 'middle', class: 'chart-t' }); l.textContent = hourText(((t / 60) % 24 + 24) % 24); svg.appendChild(l);
+    }
+    // the stages, joined where the same stage follows itself
+    const parts = [];
+    m.parts.forEach(p => { const last = parts[parts.length - 1]; if (last && last[0] === p[0] && last[1] + last[2] === p[1]) last[2] += p[2]; else parts.push(p.slice()); });
+    SL.parts = parts; SL.X = X; SL.w = w; SL.padL = padL; SL.padR = padR; SL.start = m.start; SL.span = span; SL.at = -1;
+    parts.forEach(p => {
+      const x0 = X(p[1]), x1 = X(p[1] + p[2]), y = padT + rowOf(p[0]) * row + 4;
+      svg.appendChild(sv('rect', { x: x0.toFixed(1), y: y, width: Math.max(1.5, x1 - x0 - 1).toFixed(1), height: row - 8, rx: Math.min(3, Math.max(0, (x1 - x0 - 1) / 2)).toFixed(1), class: 'st-' + p[0] }));
+    });
+    svg.setAttribute('aria-label', 'Sleep stages from ' + clockText((m.start + 1440) % 1440) + ' to ' + clockText(m.end) + ': ' + STAGES.slice().reverse().map(st => st[1] + ' ' + durText(m[st[0]])).join(', ') + '.');
+  }
+  function sleepTip(i) {
+    const tip = $('tipSleep');
+    if (i == null || i < 0 || i >= SL.parts.length) { tip.hidden = true; SL.at = -1; return; }
+    SL.at = i;
+    const p = SL.parts[i], name = STAGES.find(st => st[0] === p[0])[1];
+    tip.textContent = '';
+    tip.appendChild(el('div', 'tip-h', clockText((p[1] + 1440) % 1440) + ' to ' + clockText((p[1] + p[2] + 1440) % 1440)));
+    const r = el('div', 'tip-r'); r.appendChild(el('i', 'key k-' + p[0])); r.appendChild(el('b', null, durText(p[2]))); r.appendChild(el('span', null, name)); tip.appendChild(r);
+    tip.hidden = false;
+    const x = SL.X(p[1] + p[2] / 2), tw = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(SL.w - tw, x - tw / 2)) + 'px';
+  }
+  const sleepAt = px => { const min = SL.start + ((px - SL.padL) / (SL.w - SL.padL - SL.padR)) * SL.span; return SL.parts.findIndex(p => min >= p[1] && min < p[1] + p[2]); };
 
   function renderWeek() {
     const box = $('days');
@@ -645,7 +863,7 @@
       const b = el('button', 'drow' + (s === S.sel ? ' on' : ''));
       b.type = 'button'; b.setAttribute('aria-pressed', s === S.sel ? 'true' : 'false');
       b.appendChild(el('span', 'dn', dayName(s)));
-      b.appendChild(el('span', 'dv', m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate'));
+      b.appendChild(el('span', 'dv', (m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate') + (m.sleep ? ' · slept ' + durText(m.sleep.asleep) : '')));
       b.appendChild(el('span', 'ds', m.steps ? comma(m.steps) + ' steps' : ''));
       b.addEventListener('click', ev => {
         S.sel = s; S.pinned = s !== todayS(); renderDay(); b.blur(); renderWeek();
@@ -667,10 +885,36 @@
       if (![...sel.options].some(o => o.value === want)) sel.appendChild(new Option('every ' + h.minutes + ' minutes', want));
       sel.value = want;
     }
+    const o = S.o2Set;
+    $('o2Auto').disabled = !B.ready || !o;
+    if (document.activeElement !== $('o2Auto')) $('o2Auto').checked = !!(o ? o.enabled : H.prefs.o2Auto);
+    $('o2Note').textContent = !B.ready ? '' : !o ? 'The ring didn\'t say whether it can check blood oxygen on its own.'
+      : o.enabled ? 'On: the ring checks your blood oxygen by itself, mostly while you sleep, and the page reads it with the rest of the log.'
+      : 'Off: blood oxygen comes only from the Blood oxygen button.';
     $('autoLive').checked = !!H.prefs.autoLive;
+    const nick = $('nick');
+    if (document.activeElement !== nick) nick.value = H.prefs.nick || '';
+    nick.placeholder = H.device.name || 'Your ring';
+    $('nickNote').textContent = H.device.name ? 'The Landing calls it this. Chrome\'s list of rings still shows the name it came with, "' + H.device.name + '".' : 'The Landing calls it this.';
     const auto = hasBt() && typeof navigator.bluetooth.getDevices === 'function' && (!B.dev || canWatch());
-    $('autoNote').textContent = auto ? 'Reconnects by itself: on. While this page is open, it finds your ring whenever it\'s in range.'
-      : 'Reconnects by itself: off. Chrome can do it once its Experimental Web Platform features are turned on.';
+    $('autoNote').textContent = auto ? 'Finds your ring by itself: while The Landing is open, it connects whenever the ring is in range.'
+      : EMBED ? 'Stays connected while The Landing is open, so Chrome asks you to pick the ring once each time you open the app, not each time you open Health.'
+      : 'Chrome asks you to pick the ring each time this page opens. Open Health from The Landing (Check in, then Health) and it stays connected while the app is open.';
+    $('flagsBox').hidden = auto || !hasBt();
+  }
+  async function saveNick() {
+    const v = $('nick').value.replace(/\s+/g, ' ').trim().slice(0, 30);
+    if (v) H.prefs.nick = v; else delete H.prefs.nick;
+    save(true); $('nick').blur(); render();
+    toast(v ? 'Saved. Your ring is ' + v + ' now.' : 'Saved. Your ring goes by its own name again.');
+  }
+  async function saveO2(ev) {
+    const want = !!ev.target.checked;
+    if (!B.ready) { ev.target.checked = !want; return; }
+    ev.target.disabled = true;
+    const o = await oxygenSetting(want);
+    say(o && o.enabled === want ? (want ? 'The ring will check your blood oxygen by itself, mostly while you sleep.' : 'The ring won\'t check blood oxygen by itself.') : 'The ring didn\'t confirm the change. Try again in a moment.', !(o && o.enabled === want));
+    render();
   }
 
   function renderClaude() {
@@ -683,12 +927,14 @@
   function renderDetails() {
     const box = $('details'); box.textContent = '';
     const line = (k, v) => { const p = el('div'); p.appendChild(el('b', null, k + ': ')); p.appendChild(document.createTextNode(v)); box.appendChild(p); };
-    line('Ring', H.device.name || 'not connected yet');
+    line('Ring', H.device.name ? (H.prefs.nick ? H.prefs.nick + ' (' + H.device.name + ')' : H.device.name) : 'not connected yet');
     if (H.device.fw) line('Firmware', H.device.fw);
     if (H.device.hw) line('Hardware', H.device.hw);
     if (S.services.length) line('Offers', S.services.join(', '));
     if (H.device.synced) line('Logs last read', whenText(H.device.synced));
     if (S.log.length) { const d = el('details'); d.appendChild(el('summary', null, 'The last messages')); d.appendChild(el('pre', null, S.log.slice(-16).join('\n'))); box.appendChild(d); }
+    const o = H.o2last;
+    if (o && Array.isArray(o.lines)) { const d = el('details'); d.appendChild(el('summary', null, 'The last blood oxygen try, ' + whenText(o.at))); d.appendChild(el('pre', null, o.lines.join('\n') || '(the ring sent nothing)')); box.appendChild(d); }
   }
   function detailsText() {
     const c = S.checks;
@@ -700,7 +946,10 @@
       'Checks: COLMI channel ' + yes('channel') + ' · clock ' + yes('clock') + ' · battery ' + yes('battery') + (S.battery ? ' (' + S.battery.level + '%)' : '')
         + ' · log setting ' + yes('setting') + (S.hrSet ? ' (' + (S.hrSet.enabled ? 'every ' + S.hrSet.minutes + ' min' : 'off') + ')' : '') + ' · logs ' + yes('logs') + ' · live ' + yes('live'),
       'Browser: ' + (navigator.userAgent || '').replace(/\s+/g, ' ').slice(0, 160),
-      'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?'),
+      'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?') + (EMBED ? ' · opened over The Landing' : ''),
+      'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + (S.o2Set ? (S.o2Set.enabled ? 'on' : 'off') : '?') + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
+      'Last blood oxygen try: ' + (H.o2last ? whenText(H.o2last.at) + ', ' + (H.o2last.got && H.o2last.got.length ? 'readings ' + H.o2last.got.join(' ') : 'no reading' + (H.o2last.err ? ' (ring said not sitting right)' : '')) : 'none yet'),
+      (H.o2last && H.o2last.lines ? H.o2last.lines.join('\n') : ''),
       'Last messages:', S.log.slice(-24).join('\n') || '(none)'].join('\n');
   }
   async function copyDetails() {
@@ -880,6 +1129,9 @@
     $('bHrSet').addEventListener('click', saveSetting);
     $('bWeek').addEventListener('click', () => sync(7));
     $('autoLive').addEventListener('change', e => { H.prefs.autoLive = !!e.target.checked; save(true); });
+    $('o2Auto').addEventListener('change', saveO2);
+    $('bNick').addEventListener('click', saveNick);
+    $('nick').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveNick(); } });
     $('bCopy').addEventListener('click', copyDetails);
     wireChart('dayChart', dayTip, px => Math.max(0, Math.min(1439, ((px - DC.padL) / (DC.w - DC.padL - 8)) * 1440)),
       dir => {
@@ -891,17 +1143,31 @@
       });
     wireChart('stepChart', stepTip, px => Math.floor((px - SC.padL) / SC.slot),
       dir => { const at = SC.at == null ? new Date().getHours() : SC.at + dir; return Math.max(0, Math.min(23, at)); });
+    wireChart('sleepChart', sleepTip, sleepAt, dir => (!SL.parts.length ? null : SL.at < 0 ? 0 : Math.max(0, Math.min(SL.parts.length - 1, SL.at + dir))));
     if ('ResizeObserver' in window) { let last = 0; new ResizeObserver(() => { const w = document.body.clientWidth; if (w !== last) { last = w; renderDay(); drawTrace(); } }).observe(document.body); }
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { stopWatching(); if (L.on) liveStop('', true); return; }
-      if (S.locked) return;
-      if (!S.pinned) S.sel = todayS();
-      if (B.ready) (Date.now() - S.lastSync > 10 * 60000 ? sync(2, true) : Promise.resolve()).then(() => { if (H.prefs.autoLive && !document.hidden) liveStart(); });
-      else if (B.dev && S.state === 'off') { S.autoFails = 0; if (canWatch()) comeBack(false); else connect(true); }
-      render();
-    });
+    document.addEventListener('visibilitychange', () => (away() ? outOfSight() : backInSight()));
+    if (EMBED) {
+      /* Over The Landing's page: it says when Health is opened and closed, and the back link closes it there */
+      window.addEventListener('message', e => {
+        if (e.origin !== location.origin || !e.data || e.data.type !== 'landing-health') return;
+        const was = away(); S.away = !e.data.shown;
+        if (away() && !was) outOfSight(); else if (!away() && was) backInSight();
+      });
+      const back = document.querySelector('.back');
+      if (back) back.addEventListener('click', ev => { ev.preventDefault(); try { window.parent.postMessage({ type: 'landing-health-close' }, location.origin); } catch (e) { /* the page went away */ } });
+    }
     window.addEventListener('pagehide', () => { if (L.on && B.tx) { try { B.tx.writeValueWithoutResponse(R.build.liveStop(R.LIVE.HEART_RATE)); } catch (e) { /* closing */ } } });
     window.addEventListener('landing-sync', () => { if (S.claude !== 'linked') send(); });
+  }
+
+  /* Out of sight, live heart rate stops (the ring stays connected); back in sight, it picks up where it was. */
+  function outOfSight() { stopWatching(); if (L.on) liveStop('', true); }
+  function backInSight() {
+    if (S.locked) return;
+    if (!S.pinned) S.sel = todayS();
+    if (B.ready) (Date.now() - S.lastSync > 10 * 60000 ? sync(2, true) : Promise.resolve()).then(() => { if (H.prefs.autoLive && !away() && !O.on) liveStart(); });
+    else if (B.dev && S.state === 'off') { S.autoFails = 0; if (canWatch()) comeBack(false); else connect(true); }
+    render();
   }
 
   /* On a device that isn't linked to The Landing, Health shows nothing and never touches Bluetooth. */

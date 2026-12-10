@@ -13,6 +13,14 @@
    Nothing personal is written in this file. */
 (() => {
   'use strict';
+  /* Health opened over The Landing's own page (page.js) uses that page's engine, so the two never sync at once. */
+  try {
+    const up = window.parent !== window ? window.parent : null;
+    if (up && up.LandingHealthLayer && up.LandingApp && up.claude && up.location.origin === location.origin) {
+      window.LandingApp = up.LandingApp; window.claude = up.claude;
+      return;
+    }
+  } catch (e) { /* not inside the app's own page: run as usual */ }
   const TEST = window.__LANDING_TEST__ || null;
   const RELAY = (TEST && TEST.relay) || 'https://ntfy.sh/';
   const ARCHIVE = (TEST && TEST.archive) || 'data/sync.json';

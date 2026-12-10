@@ -8,7 +8,7 @@
 <meta name="description" content="One page for the day: the one thing, today, every part of life, and what's coming.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261209T235901">
+<meta name="landing-build" content="20261210T015338">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -350,6 +350,12 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .mrow > span { min-width: 0; overflow-wrap: anywhere; }
 .mrow .mt { font-family: var(--font-display); font-weight: 600; font-size: 17px; }
 .mrow .link { flex: none; min-height: 32px; padding: 2px 0; font-size: 15px; }
+
+/* Health, opened over the page in the app (page.js): a frame that stays alive when it's closed */
+.hlayer { position: fixed; inset: 0; z-index: 50; background: var(--bg); }
+.hlayer iframe { border: 0; width: 100%; height: 100%; display: block; background: var(--bg); }
+html.hl-open, html.hl-open body { overflow: hidden; }
+.ringmini { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
 
 /* Tab bar */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 20; }

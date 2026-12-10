@@ -81,14 +81,34 @@ simply early; after 9, plainly, in red) and offers Check now. Check in has a Hea
 ## Health: the smart ring
 
 `health.html` talks to a COLMI smart ring (the R02 family and the rings that use the same QRing app) straight from
-Chrome over Bluetooth, with no app of the ring maker's. Open it from the Health card in Check in, or long-press the
-app's icon and pick Health. Web Bluetooth works in Chrome on Android (the installed app or a tab), not in Samsung
-Internet or Firefox, and not inside Claude's artifact frame, which is why this page lives only here.
+Chrome over Bluetooth, with no app of the ring maker's. Open it from the Health card at the top of Check in, from the
+part of life called Health in Life, or long-press the app's icon and pick Health. Web Bluetooth works in Chrome on
+Android (the installed app or a tab), not in Samsung Internet or Firefox, and not inside Claude's artifact frame,
+which is why this page lives only here.
+
+- In the app, Health opens over the main page in a frame that stays alive when it's closed (its back link and the
+  phone's back gesture close it). Chrome forgets a ring whenever the page that picked it closes, so this way the ring
+  stays connected while the app is open, and Chrome asks to pick it once each time the app opens, not each time
+  Health does. Live heart rate stops while Health is closed. The frame uses the main page's engine (`app.js` steps
+  aside), so the two never sync at once. The app icon's Health shortcut opens `./#health`, the same thing.
 
 - It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
   15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each
   time it connects (a week on request), checks blood oxygen on demand, and can turn on or change how often the ring
   logs heart rate by itself.
+- Sleep, and the blood oxygen the ring measures by itself, come over the ring's second ("large-data") channel: one
+  request (`BC 27 01 00 FF 00 FF` for sleep, `BC 2A …` for blood oxygen), one long answer in several pieces. The
+  layouts are Gadgetbridge's, which the open-ring project (https://github.com/gabrielbsandim/open-ring) checked
+  on a COLMI Ring 2 against the QRing app. Each night is filed under the day it ended and shown as a timeline of its
+  stages (deep, light, REM, awake) with each one's total. The first time a ring says it doesn't check blood oxygen
+  by itself (`2C 01`), the page turns that on (`2C 02 01`), as the maker's app offers to; The ring can turn it off,
+  and the page remembers the choice.
+- Blood oxygen on demand asks the way QRing does (`69 03 25`) and, if 40 seconds bring no number, once more the plain
+  way other COLMI clients use (`69 03 01`); the way that worked is asked first next time. Everything the ring sends
+  during the last try is kept under Ring details, so **Copy the details for Claude** shows what a ring that still says
+  nothing did.
+- The ring can have a name of its own on the phone (The ring, Name). The Landing uses it everywhere; Chrome's list of
+  rings still shows the name the ring was made with, which no app can change.
 - Live readings start the way the ring maker's own app (QRing) starts them, heart rate `69 01 00` and blood oxygen
   `69 03 25`, and nothing else is sent until the stop: a ring hears any start, and the "continue" some open-source
   clients send, as a new reading and warms up again. The COLMI Ring 2 warms up for about 15 seconds (heart rate) and
@@ -98,9 +118,11 @@ Internet or Firefox, and not inside Claude's artifact frame, which is why this p
   the page gives it the phone's local time, so the ring's days are the phone's days.
 - The phone keeps 30 days in its own storage (`tl.ring`). Each day's numbers go to the private page as one whole
   document, `ring/<date>`, sealed like every other tap: the heart-rate log, resting heart rate (the lowest half hour of
-  the log), low, high and average, steps, distance, and any live or blood oxygen readings. Today's goes at most every
-  two hours; a finished day goes once. Editions don't carry these back to the phone, which has its own copy.
-  `landing_sync.py` takes in `ring/<date>` only as a whole day with known fields and sensible numbers.
+  the log), low, high and average, steps, distance, and any live or blood oxygen readings (the ring's own hourly
+  checks go as the middle of each hour's low and high). Today's goes at most every two hours; a finished day goes
+  once. Editions don't carry these back to the phone, which has its own copy. `landing_sync.py` takes in
+  `ring/<date>` only as a whole day with known fields and sensible numbers, so sleep stays on the phone until the
+  agent's tool (pinned by hash in the daily task) learns a sleep field.
 - The COLMI Ring 2 names itself "COLMI Ring 2" (not R02_ and four letters) and speaks the same language. Once a
   phone pairs a ring in its own Bluetooth settings, as the QRing app does, the phone keeps it connected and Chrome
   can't see it, so until a ring's first good connection, and whenever Chrome's list closes with no ring picked, the
@@ -114,9 +136,14 @@ Internet or Firefox, and not inside Claude's artifact frame, which is why this p
   phone or computer is connected nobody else can reach it.
 - Reconnecting by itself: Chrome lets a page find a ring it already knows only with two settings in
   `chrome://flags` turned on, **Use the new permissions backend for Web Bluetooth** (if it is listed) and
-  **Experimental Web Platform features**. With them on, the page connects with no chooser and reconnects whenever
-  the ring comes back in range while the page is open; without them it is Connect plus one tap. The Ring section
-  says which.
+  **Experimental Web Platform features** (both still behind flags on Android as of late 2026, per
+  https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md). With them on, the page
+  connects with no chooser and reconnects whenever the ring comes back in range while the page is open; without them
+  it is Connect plus one tap, once per opening of the app. The ring section says which, and spells out the optional
+  steps under **Never pick the ring again**.
+- `page.js` and the main page's styles are built from the private page in Claude (`tools/build_app.py`). The Health
+  frame, the card at the top of Check in and the ring in Life were added here first (December 10, 2026), so the
+  private page needs the same changes before the app is next rebuilt from it.
 
 The ring's language (`ring.js`) was worked out from colmi_r02_client by Wesley Ellis
 (https://github.com/tahnok/colmi_r02_client, MIT licence) and Gadgetbridge's COLMI support (https://gadgetbridge.org);

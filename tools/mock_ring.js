@@ -7,6 +7,10 @@
      endsEarly       the ring ends each live reading by itself after 20 messages
      ring2           a COLMI Ring 2: it warms up longer before a live reading, and measures only when the reading is
                      started the way its own app starts it (69 01 00, 69 03 25)
+     o2Plain         with ring2: blood oxygen measures only when started the plain way (69 03 01)
+     o2Never         blood oxygen never gives a number, only zeros
+     noBig           no large-data channel (no sleep, no blood oxygen log)
+     o2On            the ring already checks blood oxygen by itself (otherwise it says it doesn't)
      unlinked        the phone isn't linked to The Landing (Health should stay locked)
      remembered      Chrome already knows this ring (getDevices finds it)
      watch           Chrome's experimental web features are on (watchAdvertisements works)
@@ -25,7 +29,7 @@
   const bcd = n => ((Math.floor(n / 10) % 10) << 4) | (n % 10);
   const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
   const log = window.__ringLog = [];
-  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [] };
+  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, o2: !!MODE.o2On, o2Writes: [], bigAsks: [], clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [] };
 
   /* a made-up day: asleep until 6:30, a walk at 7:30, ordinary the rest; nothing logged after "now" today */
   const dayStartLocal = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - off); return d; };
@@ -51,6 +55,32 @@
     return { d: d, rows: rows };
   }
 
+  /* a made-up night for each of the last two days: to bed at 11:10 PM, up at 6:50 AM, in stages that add up */
+  const NIGHT = [[2, 40], [3, 55], [2, 30], [4, 25], [5, 5], [2, 60], [3, 40], [4, 30], [2, 45], [5, 10], [2, 40], [4, 40], [2, 40]];
+  function sleepPacket() {
+    const days = [];
+    [1, 0].forEach(ago => {
+      const st = NIGHT.map(([k, m]) => [k, Math.max(1, m - ago * 5)]);
+      const start = 23 * 60 + 10, end = start + st.reduce((a, x) => a + x[1], 0) - 1440;
+      days.push([ago, 4 + st.length * 2, start & 255, start >> 8, end & 255, end >> 8].concat(...st));
+    });
+    const body = [days.length].concat(...days);
+    return new Uint8Array([0xbc, 0x27, body.length & 255, body.length >> 8, 0x12, 0x34].concat(body));
+  }
+  /* the ring's own blood oxygen checks: one low and high an hour, at night only; nothing yet for later today */
+  function oxygenPacket() {
+    const body = [];
+    const nowH = new Date().getHours();
+    [1, 0].forEach(ago => {
+      body.push(ago);
+      for (let h = 0; h < 24; h++) {
+        const on = h < 7 && (ago > 0 || h < nowH);
+        body.push(on ? 94 + (h % 2) : 0, on ? 97 + (h % 3 === 0 ? 1 : 0) : 0);
+      }
+    });
+    return new Uint8Array([0xbc, 0x2a, body.length & 255, body.length >> 8, 0x56, 0x78].concat(body));
+  }
+
   /* ---------- the Bluetooth objects ---------- */
   class Char extends EventTarget {
     constructor(uuid, props, text) { super(); this.uuid = uuid; this.properties = props; this.value = null; this.text = text; }
@@ -63,9 +93,26 @@
   }
   const tx = new Char(WRITE, { write: true, writeWithoutResponse: true, notify: false });
   const rx = new Char(NOTIFY, { write: false, writeWithoutResponse: false, notify: true });
+  /* the large-data channel: a request goes in whole, the answer comes back in pieces of 20 bytes */
+  const BIG_S = 'de5bf728-d711-4e47-af26-65e3012a5dc7', BIG_W = 'de5bf72a-d711-4e47-af26-65e3012a5dc7', BIG_N = 'de5bf729-d711-4e47-af26-65e3012a5dc7';
+  const bigRx = new Char(BIG_N, { write: false, writeWithoutResponse: false, notify: true });
+  const bigTx = new Char(BIG_W, { write: true, writeWithoutResponse: true, notify: false });
+  bigTx.writeValueWithoutResponse = async v => {
+    const u = new Uint8Array(v.buffer.slice(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength));
+    log.push('big out ' + Array.from(u, b => b.toString(16).padStart(2, '0')).join(' '));
+    state.bigAsks.push(Array.from(u));
+    await wait(3);
+    const whole = u[0] === 0xbc && u[1] === 0x27 ? sleepPacket() : u[0] === 0xbc && u[1] === 0x2a ? oxygenPacket() : null;
+    if (!whole) return;
+    for (let i = 0; i < whole.length; i += 20) {
+      const piece = whole.slice(i, i + 20);
+      outQ = outQ.then(async () => { await wait(4); if (!device.gatt.connected) return; bigRx.value = new DataView(piece.buffer); bigRx.dispatchEvent(new Event('characteristicvaluechanged')); });
+    }
+  };
   const service = (uuid, chars) => ({ uuid: uuid, isPrimary: true, async getCharacteristic(c) { const k = norm(c); if (chars[k]) return chars[k]; throw new DOMException('No Characteristics matching UUID found in Service.', 'NotFoundError'); } });
   const SERVICES = {};
   if (!MODE.unsupported) SERVICES[SERVICE] = service(SERVICE, { [WRITE]: tx, [NOTIFY]: rx });
+  if (!MODE.unsupported && !MODE.noBig) SERVICES[BIG_S] = service(BIG_S, { [BIG_W]: bigTx, [BIG_N]: bigRx });
   SERVICES[NAMED.device_information] = service(NAMED.device_information, {
     [NAMED.firmware_revision_string]: new Char(NAMED.firmware_revision_string, { read: true }, 'RY02_3.00.06_240523'),
     [NAMED.hardware_revision_string]: new Char(NAMED.hardware_revision_string, { read: true }, 'RY02_V3.0')
@@ -94,7 +141,7 @@
     if (sub === 3) state.continues++;
     clearInterval(live.timer);
     const warm = MODE.ring2 ? (kind === 1 ? 16 : 24) : (kind === 1 ? 3 : 2);
-    const asItsAppAsks = !MODE.ring2 || (kind === 1 ? sub === 0 : sub === 0x25);
+    const asItsAppAsks = !(kind === 3 && MODE.o2Never) && (!MODE.ring2 || (kind === 1 ? sub === 0 : sub === (MODE.o2Plain ? 1 : 0x25)));
     live.kind = kind; live.left = MODE.endsEarly ? 20 : Infinity; live.n = 0;
     live.timer = setInterval(() => {
       if (!live.kind || live.left <= 0) { clearInterval(live.timer); live.kind = 0; return; }
@@ -138,6 +185,10 @@
           if (off === 0) stepsToday = x.rows.reduce((a, r) => a + r.steps, 0);
           break;
         }
+        case 44:
+          if (p[1] === 1) send(pk(44, [1, state.o2 ? 1 : 0]));
+          else { state.o2 = p[2] === 1; state.o2Writes.push(p[2]); send(pk(44, [2, p[2]])); }
+          break;
         case 105: startLive(p[1], p[2]); break;
         case 106: state.stops++; clearInterval(live.timer); live.kind = 0; send(pk(106)); break;
         case 80: state.finds++; send(pk(80, [0x55, 0xaa])); break;
