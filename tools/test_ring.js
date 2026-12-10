@@ -131,4 +131,56 @@ t('a day of steps', () => {
   same(Ring.build.steps(2).slice(0, 7), [67, 2, 0x0f, 0x00, 0x5f, 0x01, 0]);
 });
 
+t('blood oxygen can also start the plain way, and the ring can check it by itself', () => {
+  // 69 03 01 is the start other COLMI clients send (colmi-ring-tools lists 6903010000000000000000000000006d)
+  assert.strictEqual(Ring.hex(Ring.build.liveStart(Ring.LIVE.SPO2, 1)).replace(/ /g, ''), '6903010000000000000000000000006d');
+  same(Ring.build.spo2SettingsRead().slice(0, 3), [0x2c, 1, 0]);
+  same(Ring.build.spo2SettingsWrite(true).slice(0, 3), [0x2c, 2, 1]);
+  same(Ring.build.spo2SettingsWrite(false).slice(0, 3), [0x2c, 2, 0]);
+  assert.deepStrictEqual(Ring.read.spo2Settings(Ring.packet(0x2c, [1, 1])), { enabled: true });
+  assert.deepStrictEqual(Ring.read.spo2Settings(Ring.packet(0x2c, [1, 0])), { enabled: false });
+});
+
+t('the large-data channel: a request, and an answer put together from pieces', () => {
+  // Gadgetbridge's sleep request, which the open-ring notes checked on a COLMI Ring 2: BC 27 01 00 FF 00 FF
+  same(Ring.build.bigData(Ring.BIG.SLEEP), [0xbc, 0x27, 0x01, 0x00, 0xff, 0x00, 0xff]);
+  same(Ring.build.bigData(Ring.BIG.SPO2), [0xbc, 0x2a, 0x01, 0x00, 0xff, 0x00, 0xff]);
+  const whole = Uint8Array.from([0xbc, 0x27, 0x05, 0x00, 0xaa, 0xbb, 1, 2, 3, 4, 5]);
+  const r = Ring.bigReader();
+  assert.strictEqual(r.feed(whole.slice(0, 4)), null);                          // too short to start: ignored
+  assert.strictEqual(r.feed(whole.slice(0, 7)), null);
+  same(r.feed(whole.slice(7)), whole);
+  same(Ring.bigReader().feed(whole), whole);                                     // all in one piece
+  assert.strictEqual(Ring.bigReader().feed(Uint8Array.from([0x15, 1, 2, 3, 4, 5, 6])), null);   // not large data
+});
+
+t('a night of sleep, started the evening before', () => {
+  // one night, ended this morning: 23:10 to 06:50, light 40, deep 55, REM 25, awake 5, light 335
+  const start = 23 * 60 + 10, end = 6 * 60 + 50;
+  const day = [0, 4 + 10, start & 255, start >> 8, end & 255, end >> 8, 2, 40, 3, 55, 4, 25, 5, 5, 2, 255];
+  const body = [1].concat(day);
+  const p = Uint8Array.from([0xbc, 0x27, body.length, 0, 0, 0].concat(body));
+  const nights = Ring.sleepNights(p);
+  assert.strictEqual(nights.length, 1);
+  assert.deepStrictEqual(nights[0], { ago: 0, start: start - 1440, end: end, stages: [[2, 40], [3, 55], [4, 25], [5, 5], [2, 255]] });
+  // an empty answer, and a day whose times can't be a time of day, give nothing
+  assert.deepStrictEqual(Ring.sleepNights(Uint8Array.from([0xbc, 0x27, 0, 0, 0xff, 0xff])), []);
+  const odd = Uint8Array.from([0xbc, 0x27, 9, 0, 0, 0, 1, 0, 6, 0xff, 0xff, 0x10, 0, 2, 30]);
+  assert.deepStrictEqual(Ring.sleepNights(odd), []);
+  assert.deepStrictEqual(Ring.sleepNights(Uint8Array.from([0xbc, 0x2a, 2, 0, 0, 0, 1, 0])), []);   // not sleep
+});
+
+t('the blood oxygen the ring measured by itself, an hour at a time', () => {
+  const day = ago => [ago].concat(...Array.from({ length: 24 }, (_, h) => (h < 3 ? [94 + h, 97] : [0, 0])));
+  const body = day(1).concat(day(0));
+  const p = Uint8Array.from([0xbc, 0x2a, body.length, 0, 0, 0].concat(body));
+  const days = Ring.oxygenDays(p);
+  assert.strictEqual(days.length, 2);
+  assert.deepStrictEqual(days[0], { ago: 1, hours: [[0, 94, 97], [1, 95, 97], [2, 96, 97]] });
+  assert.strictEqual(days[1].ago, 0);
+  // a reading that isn't blood oxygen (too low, or the low above the high) is left out
+  const bad = [0, 40, 97, 99, 95].concat(new Array(44).fill(0));
+  assert.deepStrictEqual(Ring.oxygenDays(Uint8Array.from([0xbc, 0x2a, bad.length, 0, 0, 0].concat(bad)))[0].hours, []);
+});
+
 console.log(n + ' checks passed');

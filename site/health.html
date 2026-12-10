@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Health · The Landing</title>
-<meta name="description" content="Heart rate, steps and blood oxygen from your ring, live.">
+<meta name="description" content="Heart rate, steps, sleep and blood oxygen from your ring.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261209T235901">
+<meta name="landing-build" content="20261210T015338">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -24,12 +24,15 @@
    PICTURE: the live heart rate over its last minute and a half, then the day from the ring's own log.
    COLOUR and TYPE: The Landing's chart paper, island spruce and signal red, Barlow Semi Condensed and Lora. The charts
    take two checked series colours (blue for the ring's log, orange for live readings), and text stays in the inks.
+   Sleep stages are one ordered blue ramp, lighter to darker as sleep gets deeper (darker to lighter in dark mode),
+   checked against these backgrounds; each stage also has its own row, so colour is never the only clue.
    LAYOUT: one column, phone first, under the same spruce masthead as the main page. */
 :root {
   --bg: #f1eee4; --surface: #fbfaf5; --surface-2: #e9e4d4; --ink: #16242f; --ink-2: #3f5362; --muted: #62737e; --line: #d6cfbd;
   --spruce: #1f433a; --spruce-ink: #f4f1e6; --accent: #c8102e; --accent-ink: #ffffff;
   --good: #2b7a4b; --bad: #b3261e; --quiet: #8a96a0; --shadow: 0 10px 28px rgba(22, 36, 47, .10);
   --s1: #257de0; --s2: #f47230;
+  --st-awake: #6aabf1; --st-rem: #338ced; --st-light: #1b64be; --st-deep: #0e3d7e;
   --font-display: "Barlow Semi Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
   --font-body: "Lora", Georgia, "Times New Roman", serif;
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -41,6 +44,7 @@
     --spruce: #17382f; --spruce-ink: #eef3ee; --accent: #ff6b64; --accent-ink: #1a0b0b;
     --good: #5fc082; --bad: #ff8a80; --quiet: #6f808a; --shadow: 0 10px 28px rgba(0, 0, 0, .35);
     --s1: #338ced; --s2: #e76624;
+    --st-awake: #1757ac; --st-rem: #2370cd; --st-light: #519ced; --st-deep: #9dc8f7;
     color-scheme: dark;
   }
 }
@@ -104,6 +108,14 @@ p { margin: 0; }
 .stat span { font-family: var(--font-ui); font-size: 13px; color: var(--muted); }
 @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .day { height: 210px; }
+.sleep { display: flex; flex-direction: column; gap: 6px; }
+.h3 { font-family: var(--font-display); font-weight: 600; font-size: 17px; margin: 6px 0 0; color: var(--ink); line-height: 1.2; }
+.sleep-top { font-family: var(--font-ui); font-size: 14px; color: var(--ink-2); display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.sleep-top b { font-family: var(--font-display); font-weight: 700; font-size: 28px; line-height: 1.1; color: var(--ink); }
+.hyp { height: 114px; }
+.set input[type=text] { font-size: 16px; min-height: 44px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px 10px; width: 14em; max-width: 100%; }
+.flags summary { font-family: var(--font-display); font-weight: 600; font-size: 16px; color: var(--ink-2); cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.flags ol { margin: 4px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
 .stepbars { height: 96px; }
 .legend { display: flex; gap: 16px; flex-wrap: wrap; font-family: var(--font-ui); font-size: 13px; color: var(--ink-2); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -124,6 +136,9 @@ p { margin: 0; }
 .chart-dot.s1 { fill: var(--s1); } .chart-dot.s2 { fill: var(--s2); }
 .day .chart-dot { stroke: var(--bg); }
 .chart-b.s1 { fill: var(--s1); }
+.st-awake { fill: var(--st-awake); } .st-rem { fill: var(--st-rem); } .st-light { fill: var(--st-light); } .st-deep { fill: var(--st-deep); }
+.k-awake, .k-rem, .k-light, .k-deep { width: 10px; height: 10px; border-radius: 2px; }
+.k-awake { background: var(--st-awake); } .k-rem { background: var(--st-rem); } .k-light { background: var(--st-light); } .k-deep { background: var(--st-deep); }
 .chart-b.hot { opacity: .72; }
 .tip { position: absolute; top: 0; z-index: 5; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 6px 10px; font-family: var(--font-ui); font-size: 13px; color: var(--ink-2); white-space: nowrap; }
 .tip-h { font-size: 12px; color: var(--muted); }
@@ -208,6 +223,14 @@ p { margin: 0; }
   <section class="sec" aria-labelledby="dayH">
     <h2 class="h" id="dayH">Today</h2>
     <div class="stats" id="stats"></div>
+    <h3 class="h3" id="sleepH">Sleep, last night</h3>
+    <p class="meta" id="sleepNone">Connect your ring to read its sleep.</p>
+    <div class="sleep" id="sleepBox" hidden>
+      <div class="sleep-top"><b id="sleepTotal">–</b><span id="sleepSpan"></span></div>
+      <div class="fig hyp"><svg id="sleepChart" role="img" tabindex="0" aria-label="Sleep stages"></svg><div class="tip" id="tipSleep" hidden></div></div>
+      <div class="legend" id="sleepKey"></div>
+    </div>
+    <h3 class="h3">Heart rate and steps</h3>
     <div class="legend" id="legend" hidden><span><i class="key k-line"></i>The ring's log</span><span><i class="key k-dot"></i>Live readings</span></div>
     <div class="fig day"><svg id="dayChart" role="img" tabindex="0" aria-label="Heart rate through the day"></svg><div class="tip" id="tipDay" hidden></div></div>
     <div class="fig stepbars"><svg id="stepChart" role="img" tabindex="0" aria-label="Steps by hour"></svg><div class="tip" id="tipSteps" hidden></div></div>
@@ -226,6 +249,9 @@ p { margin: 0; }
   <section class="sec" aria-labelledby="setH">
     <h2 class="h" id="setH">The ring</h2>
     <div class="set">
+      <label>Name <input id="nick" type="text" maxlength="30" autocomplete="off" spellcheck="false" aria-describedby="nickNote">
+        <button class="btn" type="button" id="bNick">Save</button></label>
+      <p class="meta" id="nickNote"></p>
       <p id="hrSetNote"></p>
       <label>Check my heart rate on its own
         <select id="hrEvery" disabled>
@@ -235,8 +261,21 @@ p { margin: 0; }
         <button class="btn" type="button" id="bHrSet" disabled>Save</button>
       </label>
       <p class="meta">More often fills in more of the day and uses a little more of the ring's battery.</p>
+      <label><input type="checkbox" id="o2Auto" disabled> Check my blood oxygen on its own, mostly while I sleep</label>
+      <p class="meta" id="o2Note"></p>
       <label><input type="checkbox" id="autoLive"> Start live heart rate when this page opens</label>
       <p class="meta" id="autoNote"></p>
+      <details class="flags" id="flagsBox" hidden>
+        <summary>Never pick the ring again (optional)</summary>
+        <p class="meta">Chrome can remember your ring for good, and Health then connects by itself. It takes two of Chrome's test settings, turned on once:</p>
+        <ol class="meta">
+          <li>Open Chrome itself, not The Landing.</li>
+          <li>In the address bar, type chrome://flags and go.</li>
+          <li>Search for Experimental Web Platform features and set it to Enabled.</li>
+          <li>Search for Use the new permissions backend for Web Bluetooth and set it to Enabled.</li>
+          <li>Tap Relaunch, then open Health and pick your ring one last time.</li>
+        </ol>
+      </details>
       <div class="row"><button class="btn" type="button" id="bWeek" disabled>Read the past week from the ring</button></div>
     </div>
   </section>

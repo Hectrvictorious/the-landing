@@ -940,6 +940,8 @@
       (open && L.status === 'open' ? blockerRow(L) : '') + '</div></div>';
   }
 
+  /* the part of life the ring belongs to: the first one called Health (or with health in its id) */
+  const isHealthArea = a => { const first = S.areas.find(x => /health/i.test(String(x.name || '')) || /health/i.test(String(x.id || ''))); return !!first && first === a; };
   function renderLife() {
     const d = latest(); const st = (d && d.areas) || {};
     const el = $('view-life');
@@ -953,6 +955,7 @@
         (s.line ? '<p class="line">' + esc(s.line) + '</p>' : (a.about ? '<p class="line">' + esc(a.about) + '</p>' : '')) +
         (s.next ? '<p class="next"><b>Next</b>' + esc(s.next) + '</p>' : '') +
         (links.length ? '<div class="links">' + links.map(l => '<a href="' + esc(safeUrl(l.url)) + '" target="_blank" rel="noopener">' + esc(l.label) + ' ↗</a>').join('') + '</div>' : '') +
+        (isHealthArea(a) ? ringMini() : '') +
         (mine.length ? '<div class="row"><button class="link" type="button" data-act="openarea" data-id="' + esc(a.id) + '" aria-expanded="' + open + '">' + (open ? 'Hide' : 'Show') + ' ' + mine.length + ' open loop' + (mine.length === 1 ? '' : 's') + '</button></div>' : '') +
         (open && mine.length ? '<div class="area-loops group">' + mine.map(loopRow).join('') + '</div>' : '') + '</article>';
     }).join(''));
@@ -1098,27 +1101,47 @@
   }
 
   /* Health: the smart ring's numbers. In the phone app they come from the Health page on this device (health.html),
-     which this card opens. Inside Claude they come from the days the phone has sent (ring/<date>), newest first. */
+     which this card opens. Inside Claude they come from the days the phone has sent (ring/<date>), newest first.
+     The card sits at the top of Check in, and a short version sits in Life, under the part of life called Health. */
+  const hm = min => { const m = Math.round(Number(min) || 0); return m < 60 ? m + ' m' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' m'; };
   function ringLine(x) {
     const b = [];
+    if (x.slept) b.push('slept ' + hm(x.slept));
     if (x.rest) b.push('resting ' + x.rest);
     if (x.low && x.high) b.push(x.low + '–' + x.high + ' bpm');
     if (x.steps) b.push(Number(x.steps).toLocaleString('en-US') + ' steps');
     if (x.meters) b.push((x.meters / 1609.344).toFixed(1) + ' mi');
+    if (x.o2) b.push('oxygen ' + x.o2 + '%');
     return b.join(' · ');
+  }
+  /* this phone's ring history, kept by the Health page: the newest of today and yesterday with numbers in it */
+  function ringHere() {
+    let h = null; try { h = JSON.parse(localStorage.getItem('tl.ring') || 'null'); } catch (e) { h = null; }
+    const days = h && h.days && typeof h.days === 'object' ? h.days : {};
+    const t = todayYMD();
+    const pick = [t, addDays(t, -1)].find(d => days[d] && days[d].sum && ringLine(days[d].sum));
+    const dev = (h && h.device) || {};
+    const nick = h && h.prefs && typeof h.prefs.nick === 'string' ? h.prefs.nick : '';
+    return { pick: pick, line: pick ? ringLine(days[pick].sum) : '', dev: dev, name: nick || dev.name || 'your ring' };
+  }
+  /* the short version, for Life's Health */
+  function ringMini() {
+    if (window.LandingApp) {
+      const r = ringHere();
+      return '<div class="ringmini">' + (r.pick ? '<p class="line"><b>Your ring, ' + esc(ringDayName(r.pick).toLowerCase()) + ':</b> ' + esc(r.line) + '</p>' : '') +
+        '<div class="row"><button class="btn small" type="button" data-act="openhealth">Open Health</button></div></div>';
+    }
+    const x = S.ring.filter(d => validYMD(d.day) && ringLine(d))[0];
+    return x ? '<div class="ringmini"><p class="line"><b>Your ring, ' + esc(ringDayName(x.day).toLowerCase()) + ':</b> ' + esc(ringLine(x)) + '</p></div>' : '';
   }
   const ringDayName = d => (d === todayYMD() ? 'Today' : d === addDays(todayYMD(), -1) ? 'Yesterday' : fShort.format(asDate(d)));
   function ringBlock() {
     const head = '<section class="sec" aria-labelledby="ciRg"><h2 class="h" id="ciRg">Health</h2><div class="card">';
     if (window.LandingApp) {
-      let h = null; try { h = JSON.parse(localStorage.getItem('tl.ring') || 'null'); } catch (e) { h = null; }
-      const days = h && h.days && typeof h.days === 'object' ? h.days : {};
-      const t = todayYMD();
-      const pick = [t, addDays(t, -1)].find(d => days[d] && days[d].sum && ringLine(days[d].sum));
-      const dev = (h && h.device) || {};
-      return head + (pick ? '<p><b>' + esc(ringDayName(pick)) + ':</b> ' + esc(ringLine(days[pick].sum)) + '</p>' +
-          (dev.synced ? '<p class="meta">From ' + esc(dev.name || 'your ring') + ', read ' + esc(fDayTime.format(new Date(dev.synced))) + '.</p>' : '')
-        : '<p>Your ring\'s heart rate, live, with its log of the day and your steps. No ring app needed.</p>') +
+      const r = ringHere();
+      return head + (r.pick ? '<p><b>' + esc(ringDayName(r.pick)) + ':</b> ' + esc(r.line) + '</p>' +
+          (r.dev.synced ? '<p class="meta">From ' + esc(r.name) + ', read ' + esc(fDayTime.format(new Date(r.dev.synced))) + '.</p>' : '')
+        : '<p>Your ring\'s heart rate, sleep, steps and blood oxygen. No ring app needed.</p>') +
         '<div class="row"><button class="btn primary" type="button" data-act="openhealth">Open Health</button></div></div></section>';
     }
     /* Inside Claude the card is always here too, so the ring has one place on the page. Claude's frame can't use
@@ -1127,7 +1150,7 @@
     const appUrl = safeAppUrl((S.appInfo || {}).url);
     return head + (list.length ? list.map(x => '<p><b>' + esc(ringDayName(x.day)) + ':</b> ' + esc(ringLine(x)) + '</p>').join('') +
         '<p class="meta">From your ring, sent by the Health page on your phone.</p>'
-      : '<p>Your ring\'s heart rate, live, with its log of the day and your steps. It runs in The Landing app in Chrome on your phone, because Claude\'s pages can\'t use Bluetooth.</p>') +
+      : '<p>Your ring\'s heart rate, sleep, steps and blood oxygen. It runs in The Landing app in Chrome on your phone, because Claude\'s pages can\'t use Bluetooth.</p>') +
       (appUrl ? '<div class="row"><a class="btn primary" href="' + esc(appUrl.replace(/\/?$/, '/') + 'health.html') + '" target="_blank" rel="noopener">Open Health</a></div>' : '') +
       '<p class="meta">On your phone the surest way in is the app\'s icon: open it, then Check in, Health. Or press and hold the icon and pick Health.</p></div></section>';
   }
@@ -1211,6 +1234,7 @@
     const note = stateNotice();
     if (!S.db || (!S.got && !S.gotAsks)) { paint(el, note || '<p class="skeleton">Reaching your notes…</p>'); return; }
     let h = note + '<p class="meta">Everything here is one tap. What you tap shapes tomorrow\'s page, and the ones after it.</p>';
+    h += ringBlock();
     h += addBlock();
     const strip = checkStrip(false);
     h += '<section class="sec" aria-labelledby="ciN"><h2 class="h" id="ciN">Right now</h2>' + (strip || '<p class="soft">Nothing to check in on today.</p>') + '</section>';
@@ -1224,9 +1248,43 @@
       h += '<section class="sec" aria-labelledby="ciU"><h2 class="h" id="ciU">A yes or no · ' + unsure.length + '</h2><p class="meta">Older items that may already be done. One tap each clears the fog.</p><div class="group">' + unsure.slice(0, 3).map(loopRow).join('') + '</div>' +
         (unsure.length > 3 ? '<div class="row"><button class="link" type="button" data-act="nav" data-id="loops">The other ' + (unsure.length - 3) + ' are in Loops</button></div>' : '') + '</section>';
     }
-    h += weekBlock() + readingsBlock() + ringBlock() + closeBlock() + dotsBlock() + knowBlock() + feedbackBlock();
+    h += weekBlock() + readingsBlock() + closeBlock() + dotsBlock() + knowBlock() + feedbackBlock();
     paint(el, h);
   }
+
+  /* ---------- Health, over the page ----------
+     In the phone app, Health (health.html) opens in a frame over this page and stays alive when it's closed, so the
+     ring stays connected while the app is open: Chrome forgets a ring whenever the page that picked it closes. Its
+     back link and the phone's back gesture close it. Health tells this page nothing else; it reads the ring's
+     numbers from this phone's storage when it's closed. */
+  let hLayer = null;
+  const healthFrame = () => (hLayer ? hLayer.querySelector('iframe') : null);
+  function tellHealth(shown) { const f = healthFrame(); try { if (f && f.contentWindow) f.contentWindow.postMessage({ type: 'landing-health', shown: shown }, location.origin); } catch (e) { /* not there yet */ } }
+  function openHealth() {
+    if (!window.LandingApp) { location.href = 'health.html'; return; }
+    if (!hLayer) {
+      window.LandingHealthLayer = { close: () => closeHealth(false) };
+      hLayer = document.createElement('div'); hLayer.className = 'hlayer'; hLayer.hidden = true;
+      const f = document.createElement('iframe'); f.title = 'Health';                 // same address as this page, so Chrome lets it use Bluetooth
+      f.addEventListener('load', () => tellHealth(!hLayer.hidden));
+      f.src = 'health.html';
+      hLayer.appendChild(f); document.body.appendChild(hLayer);
+    }
+    if (!hLayer.hidden) return;
+    hLayer.hidden = false; document.documentElement.classList.add('hl-open');
+    try { if (!(history.state && history.state.health)) history.pushState({ health: 1 }, '', location.href); } catch (e) { /* the back link still closes it */ }
+    tellHealth(true);
+    try { healthFrame().focus(); } catch (e) { /* focus is a nicety */ }
+  }
+  function closeHealth(fromHistory) {
+    if (!hLayer || hLayer.hidden) return;
+    if (!fromHistory && history.state && history.state.health) { history.back(); return; }      // popstate closes it
+    hLayer.hidden = true; document.documentElement.classList.remove('hl-open');
+    tellHealth(false); schedule();
+  }
+  window.addEventListener('popstate', () => { if (hLayer && !hLayer.hidden && !(history.state && history.state.health)) closeHealth(true); });
+  window.addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.type === 'landing-health-close') closeHealth(false); });
+  window.LandingPage = Object.assign(window.LandingPage || {}, { openHealth: () => openHealth(), healthOpen: () => !!(hLayer && !hLayer.hidden) });
 
   /* ---------- toast ---------- */
   let toastTimer = 0;
@@ -1696,7 +1754,7 @@
     askall() { S.askAll = !S.askAll; schedule(); },
     knowall() { S.knowAll = !S.knowAll; schedule(); },
     readall() { S.readAll = !S.readAll; schedule(); },
-    openhealth() { location.href = 'health.html'; },
+    openhealth() { openHealth(); },
     lok(id) { if (patchDoc('learned', id, { ok: true, okOn: todayYMD() })) toast('Good. Kept.'); },
     lno(id) { patchDoc('learned', id, { ok: false, okOn: todayYMD(), correction: '' }); },
     fixsave(id) {
@@ -2060,7 +2118,10 @@
 
   async function boot() {
     const v = location.hash.replace('#', ''); if (isView(v)) S.view = v;
+    const wantHealth = v === 'health' && !!window.LandingApp;
+    if (wantHealth) S.view = 'checkin';
     render();
+    if (wantHealth) setTimeout(openHealth, 0);
     const cl = window.claude;
     if (!cl || typeof cl.use !== 'function') { S.nodb = true; render(); return; }
     cl.use('tts').then(t => { if (!t) return; S.tts = t; try { t.onState(p => { S.speaking = p.state === 'speaking'; schedule(); }); } catch (e) { /* no state events */ } schedule(); }).catch(() => {});
