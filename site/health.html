@@ -7,7 +7,7 @@
 <meta name="description" content="Heart rate, steps, sleep and blood oxygen from your ring.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261210T025414">
+<meta name="landing-build" content="20261210T114957">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -286,14 +286,15 @@ p { margin: 0; }
       <p class="meta" id="autoNote"></p>
       <details class="flags" id="flagsBox" hidden>
         <summary>Never pick the ring again (optional)</summary>
-        <p class="meta">Chrome can remember your ring for good, and Health then connects by itself. It takes two of Chrome's test settings, turned on once:</p>
+        <p class="meta">Chrome can remember your ring for good, and Health then connects by itself. It takes one of Chrome's test settings, turned on once:</p>
         <ol class="meta">
           <li>Open Chrome itself, not The Landing.</li>
           <li>In the address bar, type chrome://flags and go.</li>
-          <li>Search for Experimental Web Platform features and set it to Enabled.</li>
-          <li>Search for Use the new permissions backend for Web Bluetooth and set it to Enabled.</li>
+          <li>In the search box, type bluetooth.</li>
+          <li>Under Use the new permissions backend for Web Bluetooth, change Default to Enabled. Default means off.</li>
           <li>Tap Relaunch, then open Health and pick your ring one last time.</li>
         </ol>
+        <p class="meta">If that setting isn't in the list, this Chrome can't keep the ring, and one pick each time you open the app is the most it allows.</p>
       </details>
       <div class="row"><button class="btn" type="button" id="bWeek" disabled>Read the past week from the ring</button></div>
     </div>

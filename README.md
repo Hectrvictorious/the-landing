@@ -152,13 +152,16 @@ which is why this page lives only here.
   touches Bluetooth. **Unlink this device** also removes the ring's history from that device.
 - The ring itself has no lock of its own (no pairing code), but it takes one connection at a time, and while this
   phone or computer is connected nobody else can reach it.
-- Reconnecting by itself: Chrome lets a page find a ring it already knows only with two settings in
-  `chrome://flags` turned on, **Use the new permissions backend for Web Bluetooth** (if it is listed) and
-  **Experimental Web Platform features** (both still behind flags on Android as of late 2026, per
-  https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md). With them on, the page
-  connects with no chooser and reconnects whenever the ring comes back in range while the page is open; without them
-  it is Connect plus one tap, once per opening of the app. The ring section says which, and spells out the optional
-  steps under **Never pick the ring again**.
+- Reconnecting by itself: Chrome keeps a picked ring from one opening to the next only with **Use the new
+  permissions backend for Web Bluetooth** set to Enabled in `chrome://flags` (search "bluetooth"; its Default is off).
+  On Chrome 158 for Android that one setting also brings `getDevices()` and `watchAdvertisements()`, per its own
+  description. **Experimental Web Platform features** alone gives the lookups but keeps nothing, so the ring is lost
+  at every opening (seen on the owner's phone, December 10, 2026). With the setting on, and one more pick after the
+  relaunch, the page connects with no chooser and reconnects whenever the ring comes back in range while the page is
+  open; without it, it is Connect plus one tap, once per opening of the app. The ring section says which, and spells
+  out the steps under **Never pick the ring again**. The page also notes what Chrome actually did: if an opening
+  finds Chrome has lost the ring since a pick, Health says so, counts it, and shows the setting again. **Ring
+  details** carry the same in a Remembering line.
 - `page.js` and the main page's styles are built from the private page in Claude (`tools/build_app.py`). The Health
   frame, the card at the top of Check in and the ring in Life were added here first (December 10, 2026), so the
   private page needs the same changes before the app is next rebuilt from it.
