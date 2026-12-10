@@ -209,6 +209,8 @@
     hrvSet: null, stressSet: null, tempSet: null,     // the same for HRV, stress and skin temperature
     ringFields: [],        // which of LATER_FIELDS The Landing's morning run takes (meta/config.ringFields)
     kept: null,            // at this opening, Chrome had the ring ('yes'), didn't ('no'), or can't look rings up ('off')
+    lookedUp: null,        // how many rings Chrome said it remembers for this app at opening
+    viaList: false,        // the remembered ring couldn't be reached: Connect opens Chrome's list (which looks for it)
     away: false,           // Health is closed over The Landing's page (its frame stays, out of sight)
     services: [],
     checks: {},            // name -> true / false / undefined
@@ -229,7 +231,7 @@
   }
 
   /* ---------- Bluetooth ---------- */
-  const B = { dev: null, server: null, tx: null, rx: null, ready: false, wq: Promise.resolve(), cq: Promise.resolve(), waiters: [], big: null, bq: Promise.resolve(), bigWait: null };
+  const B = { dev: null, picked: false, server: null, tx: null, rx: null, ready: false, wq: Promise.resolve(), cq: Promise.resolve(), waiters: [], big: null, bq: Promise.resolve(), bigWait: null };
   /* out of sight: the phone's screen is off, the app is in the background, or Health is closed over The Landing */
   const away = () => document.hidden || S.away;
   const hasBt = () => !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
@@ -263,7 +265,7 @@
       else say(explain(e), true);
       return;
     }
-    adopt(dev);
+    adopt(dev); B.picked = true; S.viaList = false;
     if (canLookUp()) { H.keep.at = Date.now(); S.kept = S.kept === 'yes' ? 'yes' : 'picked'; save(); }
     await connect();
   }
@@ -280,8 +282,13 @@
      next only with its new permissions backend for Web Bluetooth on too. */
   const canLookUp = () => hasBt() && typeof navigator.bluetooth.getDevices === 'function';
   async function remembered() {
-    if (!hasBt() || !navigator.bluetooth.getDevices || !H.device.id) return null;
-    try { return (await navigator.bluetooth.getDevices()).find(d => d.id === H.device.id) || null; } catch (e) { return null; }
+    if (!canLookUp() || !(H.device.id || H.device.name)) return null;
+    let list = [];
+    try { list = await navigator.bluetooth.getDevices(); } catch (e) { return null; }
+    S.lookedUp = list.length;
+    /* by its id; and if Chrome gave it a new one, by its name, as long as Chrome knows just one ring of that name */
+    const same = list.filter(d => H.device.name && d.name === H.device.name);
+    return list.find(d => d.id === H.device.id) || (same.length === 1 ? same[0] : null);
   }
 
   /* Waiting for a ring this phone already knows to come into range, then connecting, with no chooser. Chrome offers
@@ -337,8 +344,9 @@
     } catch (e) {
       B.ready = false; S.state = 'off'; render();
       try { if (B.dev.gatt.connected) B.dev.gatt.disconnect(); } catch (err) { /* already gone */ }
+      if (!canWatch() && B.dev && !B.picked) S.viaList = true;      // Chrome can't look for it here: Connect opens its list next
       if (auto && canWatch() && ++S.autoFails < 3) { say('Couldn\'t reach your ring just now. Trying again when it\'s in range…'); setTimeout(() => comeBack(false), 3000); }
-      else if (auto) say('Couldn\'t find your ring nearby. Put it on, then tap Connect your ring.');
+      else if (auto) say(S.viaList ? 'Chrome remembers your ring but couldn\'t reach it. Put it on, then tap Connect your ring and pick it in the list.' : 'Couldn\'t find your ring nearby. Put it on, then tap Connect your ring.');
       else say(explain(e), true);
     }
   }
@@ -1105,6 +1113,7 @@
   function rememberText() {
     return 'Chrome ' + (canLookUp() ? 'can look rings up again' : 'can\'t look rings up again (test settings off)') +
       ' · at this opening: ' + ({ yes: 'Chrome had the ring', no: 'Chrome didn\'t have it', off: 'not asked', picked: 'Chrome didn\'t have it (picked since)' }[S.kept] || '?') +
+      (S.lookedUp != null ? ' (Chrome remembered ' + S.lookedUp + (S.lookedUp === 1 ? ' ring' : ' rings') + ' for this app)' : '') +
       ' · last pick with lookups on: ' + (H.keep.at ? whenText(H.keep.at) : 'none') + ' · lost since a pick: ' + (H.keep.lost || 0) + ' · last found by itself: ' + (H.keep.ok ? whenText(H.keep.ok) : 'never');
   }
   function detailsText() {
@@ -1312,7 +1321,7 @@
 
   /* ---------- start ---------- */
   function wire() {
-    $('bConnect').addEventListener('click', () => (B.dev && S.state === 'off' && H.device.id === B.dev.id ? connect() : pick(false)));
+    $('bConnect').addEventListener('click', () => (B.dev && S.state === 'off' && H.device.id === B.dev.id && !S.viaList ? connect() : pick(false)));
     $('bAll').addEventListener('click', () => pick(true));
     $('bLive').addEventListener('click', () => (L.on ? liveStop('') : liveStart()));
     $('bSpo2').addEventListener('click', oxygen);
