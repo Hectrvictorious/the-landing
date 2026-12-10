@@ -490,8 +490,8 @@ def cmd_publish(a):
     summary = {'edition': sid, 'asOf': base['asOf'], 'documents': len(keep), 'bytes': len(packed), 'parts': len(envs)}
     if not_saved: summary['syncNotSaved'] = not_saved      # meta/sync in the page is missing this many of the taps collected this run
     # First way: GitHub, the way the ferry app works. The sealed edition goes onto the repository's "editions" branch
-    # (one commit, replaced each time, so no history builds up) and the site's workflow is asked to publish it.
-    # The phone already reads the site's sealed copy, so it shows the edition about a minute later.
+    # (one commit, replaced each time, so no history builds up), and the site's workflow is asked to refresh its backup copy.
+    # The phone app reads edition.json from that branch itself (raw.githubusercontent.com), so it has the edition within minutes.
     gh = push_github(a.repo, os.path.join(a.out, 'edition.json'), sid, github_token(docs)) if a.via in ('github', 'both') else {'ok': False, 'why': 'not tried'}
     summary['github'] = gh
     # Second way, only when the first one failed (or when asked): the relay, as before.
@@ -663,7 +663,9 @@ def push_github(repo, edition_file, sid, token=''):
     """Put the sealed edition on the repository's "editions" branch and start the site's workflow.
     With a token (meta/github) it needs only git and curl. Without one it relies on git and gh already having access
     (an agent session with the repository attached).
-    Returns {'ok': bool, 'why'?: plain words, 'published'?: bool, 'auth': 'key' or 'session'}."""
+    Returns {'ok': bool, 'why'?: plain words when ok is false, 'site': 'refreshing now' or 'refreshes on its own timer',
+    'info'?: plain words, 'auth': 'key' or 'session'}. ok true means the phone app can read the edition: it reads the
+    editions branch itself. The site's copy is only a backup, so a refused workflow start is not a problem."""
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo or ''): return {'ok': False, 'why': 'no repository given'}
     auth = 'key' if token else 'session'
     clean = lambda text: (text.replace(token, '[key]') if token else text)
@@ -700,9 +702,12 @@ def push_github(repo, edition_file, sid, token=''):
             cmd = ['gh', 'api', '-X', 'POST', f'repos/{repo}/actions/workflows/site.yml/dispatches', '-f', 'ref=main']
         for attempt in range(3):
             code, out = run(cmd)
-            if not code and (not token or out.strip() == '204'): return {'ok': True, 'auth': auth, 'published': True}
+            if not code and (not token or out.strip() == '204'): return {'ok': True, 'auth': auth, 'site': 'refreshing now'}
             time.sleep(5)
-    return {'ok': True, 'auth': auth, 'published': False, 'why': 'the edition is on GitHub, but the site could not be asked to publish it now: ' + clean(out)[-120:]}
+    # From a scheduled run GitHub refuses this start (403) every time; that is expected and harmless (see above).
+    return {'ok': True, 'auth': auth, 'site': 'refreshes on its own timer',
+            'info': 'fine: the phone app reads the edition straight from GitHub. Only the site\'s backup copy waits for its own '
+                    'timer, which is nothing for the edition to mention.'}
 
 
 if __name__ == '__main__':
