@@ -91,6 +91,16 @@ which is why this page lives only here.
   stays connected while the app is open, and Chrome asks to pick it once each time the app opens, not each time
   Health does. Live heart rate stops while Health is closed. The frame uses the main page's engine (`app.js` steps
   aside), so the two never sync at once. The app icon's Health shortcut opens `./#health`, the same thing.
+- The Health card at the top of Check in shows how things are going before Health is opened: one plain sentence on
+  how the last three days compare with the usual (the middle of the fourteen days before them, once there are five;
+  sleep within half an hour, resting heart rate within 3 beats, steps within a fifth and HRV within 15% count as
+  usual), one small idea when something is off, what Health found worth a look about last night (Health keeps the
+  same words in this phone's storage), and a chart of the last seven days for sleep, resting heart rate, steps and
+  HRV with the usual as a dashed line. A tap on a day shows that day's numbers. Health keeps a short summary of every
+  day it holds for this. When Chrome already knows the ring, the app starts Health out of sight as it opens, and
+  Health reads the ring once quietly (no live reading, no chooser, no retries until Health is opened), then tells the
+  page it saved, so the card has this morning's numbers. It reads again when the app comes back to the front and the
+  last read is more than ten minutes old. Inside Claude the card draws the same from the days the phone sent.
 
 - It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
   15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each
@@ -163,8 +173,8 @@ which is why this page lives only here.
   finds Chrome has lost the ring since a pick, Health says so, counts it, and shows the setting again. **Ring
   details** carry the same in a Remembering line.
 - `page.js` and the main page's styles are built from the private page in Claude (`tools/build_app.py`). The Health
-  frame, the card at the top of Check in and the ring in Life were added here first (December 10, 2026), so the
-  private page needs the same changes before the app is next rebuilt from it.
+  frame, the card at the top of Check in, its week and the ring in Life were added here first (December 10, 2026),
+  so the private page needs the same changes before the app is next rebuilt from it.
 
 The ring's language (`ring.js`) was worked out from colmi_r02_client by Wesley Ellis
 (https://github.com/tahnok/colmi_r02_client, MIT licence) and Gadgetbridge's COLMI support (https://gadgetbridge.org);

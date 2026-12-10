@@ -12,7 +12,7 @@
   const S = {
     db: null, nodb: false, got: false, slow: false, err: null,
     days: [], dayIdx: 0, loops: {}, gotLoops: false, areas: [], areaMap: {}, stars: [], feeds: [], inbox: [], status: null,
-    asks: {}, gotAsks: false, checkins: {}, readings: [], ring: [], learned: {}, week: null, weekId: '', config: {}, next: null,
+    asks: {}, gotAsks: false, checkins: {}, readings: [], ring: [], hDay: '', learned: {}, week: null, weekId: '', config: {}, next: null,
     view: 'today', openLoops: {}, openAreas: {}, help: {}, dropArm: null,
     multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '',
     habits: {}, gotHabits: false, hEdit: null, hArm: null, hWhy: false,
@@ -1101,8 +1101,14 @@
   }
 
   /* Health: the smart ring's numbers. In the phone app they come from the Health page on this device (health.html),
-     which this card opens. Inside Claude they come from the days the phone has sent (ring/<date>), newest first.
-     The card sits at the top of Check in, and a short version sits in Life, under the part of life called Health. */
+     which keeps a short summary of each day in this phone's storage; inside Claude they come from the days the phone
+     has sent (ring/<date>). The card sits at the top of Check in, and a short version sits in Life, under the part of
+     life called Health.
+     Josh asked on December 10, 2026 for more than the day's numbers before he opens Health: a graph, or a plain
+     statement of how things are going. So the card says how the last three days compare with his usual (the middle of
+     the fourteen days before them, once there are five), draws the last seven days of sleep, resting heart rate and
+     steps (HRV too, once the ring gives it) against that usual, and shows what Health found worth a look about last
+     night. A tap on a day shows that day's numbers. What it says are observations, never a diagnosis. */
   const hm = min => { const m = Math.round(Number(min) || 0); return m < 60 ? m + ' m' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' m'; };
   function ringLine(x) {
     const b = [];
@@ -1114,15 +1120,36 @@
     if (x.o2) b.push('oxygen ' + x.o2 + '%');
     return b.join(' · ');
   }
-  /* this phone's ring history, kept by the Health page: the newest of today and yesterday with numbers in it */
-  function ringHere() {
+  /* this phone's ring history, kept by the Health page */
+  function ringStore() {
     let h = null; try { h = JSON.parse(localStorage.getItem('tl.ring') || 'null'); } catch (e) { h = null; }
-    const days = h && h.days && typeof h.days === 'object' ? h.days : {};
-    const t = todayYMD();
-    const pick = [t, addDays(t, -1)].find(d => days[d] && days[d].sum && ringLine(days[d].sum));
-    const dev = (h && h.device) || {};
-    const nick = h && h.prefs && typeof h.prefs.nick === 'string' ? h.prefs.nick : '';
-    return { pick: pick, line: pick ? ringLine(days[pick].sum) : '', dev: dev, name: nick || dev.name || 'your ring' };
+    const o = (v) => (v && typeof v === 'object' ? v : {});
+    h = o(h);
+    return { days: o(h.days), device: o(h.device), prefs: o(h.prefs), look: h.look && typeof h.look === 'object' ? h.look : null };
+  }
+  /* a day the phone sent, boiled down the way the Health page boils down its own days */
+  function sumOfDoc(x) {
+    const s = { rest: x.rest, low: x.low, high: x.high, steps: x.steps, meters: x.meters };
+    if (x.sleep && x.sleep.asleep > 0) s.slept = x.sleep.asleep;
+    const o2 = (Array.isArray(x.spo2) ? x.spo2 : []).map(p => p && p[1]).filter(v => v >= 70 && v <= 100);
+    if (o2.length) s.o2 = Math.round(avgOf(o2));
+    const wake = x.sleep && x.sleep.end > 60 ? x.sleep.end : 420;
+    const hv = (Array.isArray(x.hrv) ? x.hrv : []).filter(q => q && q[1] >= 5 && q[1] <= 250), night = hv.filter(q => q[0] < wake);
+    if (hv.length) s.hrv = Math.round(avgOf((night.length ? night : hv).map(q => q[1])));
+    return s;
+  }
+  /* the ring's days, by date, each boiled down to rest, low, high, steps, meters and, when the ring gave them, slept, o2, hrv */
+  function ringDays() {
+    const out = {};
+    if (window.LandingApp) { const d = ringStore().days; Object.keys(d).forEach(k => { const s = d[k] && d[k].sum; if (validYMD(k) && s && typeof s === 'object') out[k] = s; }); }
+    else S.ring.forEach(x => { if (x && validYMD(x.day)) out[x.day] = sumOfDoc(x); });
+    return out;
+  }
+  /* this phone's newest of today and yesterday with numbers in it, for Life's short version */
+  function ringHere() {
+    const h = ringStore(), days = ringDays(), t = todayYMD();
+    const pick = [t, addDays(t, -1)].find(d => days[d] && ringLine(days[d]));
+    return { pick: pick, line: pick ? ringLine(days[pick]) : '', dev: h.device, name: (typeof h.prefs.nick === 'string' && h.prefs.nick) || h.device.name || 'your ring' };
   }
   /* the short version, for Life's Health */
   function ringMini() {
@@ -1131,25 +1158,143 @@
       return '<div class="ringmini">' + (r.pick ? '<p class="line"><b>Your ring, ' + esc(ringDayName(r.pick).toLowerCase()) + ':</b> ' + esc(r.line) + '</p>' : '') +
         '<div class="row"><button class="btn small" type="button" data-act="openhealth">Open Health</button></div></div>';
     }
-    const x = S.ring.filter(d => validYMD(d.day) && ringLine(d))[0];
-    return x ? '<div class="ringmini"><p class="line"><b>Your ring, ' + esc(ringDayName(x.day).toLowerCase()) + ':</b> ' + esc(ringLine(x)) + '</p></div>' : '';
+    const days = ringDays(), x = Object.keys(days).sort().reverse().find(d => ringLine(days[d]));
+    return x ? '<div class="ringmini"><p class="line"><b>Your ring, ' + esc(ringDayName(x).toLowerCase()) + ':</b> ' + esc(ringLine(days[x])) + '</p></div>' : '';
   }
   const ringDayName = d => (d === todayYMD() ? 'Today' : d === addDays(todayYMD(), -1) ? 'Yesterday' : fShort.format(asDate(d)));
+
+  /* ---------- the week, and how it compares with his usual ---------- */
+  const avgOf = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const midOf = a => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+  const andList = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  const USUAL_DAYS = 5;          // days of history before the card compares anything with his usual (as on the Health page)
+  /* what the card follows, in order. near: a change too small to mention. whole: only whole days count (not today's
+     steps so far). */
+  const HW = [
+    { k: 'slept', name: 'Sleep', lc: 'sleep', bars: true, top: 540, fmt: hm, near: d => Math.abs(d) < 30, up: 'more sleep', down: 'less sleep' },
+    { k: 'rest', name: 'Resting heart rate', lc: 'resting heart rate', fmt: v => Math.round(v) + ' bpm', near: d => Math.abs(d) < 3, up: 'a higher resting heart rate', down: 'a lower resting heart rate' },
+    { k: 'steps', name: 'Steps', lc: 'steps', bars: true, whole: true, top: 2000, fmt: v => Math.round(v).toLocaleString('en-US'), near: (d, u) => Math.abs(d) < u * 0.2, up: 'more steps', down: 'fewer steps' },
+    { k: 'hrv', name: 'HRV', lc: 'HRV', fmt: v => Math.round(v) + ' ms', near: (d, u) => Math.abs(d) < u * 0.15, up: 'a higher HRV', down: 'a lower HRV' }
+  ];
+  const hwVal = (days, d, m) => { const v = days[d] ? Number(days[d][m.k]) : NaN; return isFinite(v) && v > 0 ? v : null; };
+  /* the last three days (steps: the three whole days before today) against the middle of the fourteen before them */
+  function hwTrend(days, m) {
+    const end = m.whole ? addDays(todayYMD(), -1) : todayYMD();
+    const recent = [0, 1, 2].map(i => hwVal(days, addDays(end, -i), m)).filter(v => v != null);
+    const base = [];
+    for (let i = 3; i < 17; i++) { const v = hwVal(days, addDays(end, -i), m); if (v != null) base.push(v); }
+    const usual = base.length >= USUAL_DAYS ? midOf(base) : null;
+    if (usual == null || recent.length < 2) return { usual: usual, dir: '' };
+    const now = avgOf(recent);
+    return { usual: usual, now: now, dir: m.near(now - usual, usual) ? 'near' : now > usual ? 'up' : 'down' };
+  }
+  /* the plain statement at the top of the card, and one small idea to go with it */
+  function hwSaid(days, rows) {
+    const known = rows.filter(r => r.t.dir), off = known.filter(r => r.t.dir !== 'near');
+    const has = (k, d) => off.some(r => r.m.k === k && r.t.dir === d);
+    if (off.length) {
+      return { head: 'Lately: ' + andList(off.map(r => (r.t.dir === 'up' ? r.m.up : r.m.down))) + ' than usual.',
+        idea: has('slept', 'down') ? 'An earlier night tonight would help most.'
+          : has('rest', 'up') || has('hrv', 'down') ? 'An easier day helps. Short nights, stress, late meals and drinks all show up here.'
+          : has('steps', 'down') ? 'A short walk today would help.'
+          : 'Nice. Keep it going.' };
+    }
+    if (known.length) return { head: 'A steady stretch: ' + andList(known.map(r => r.m.lc)) + (known.length > 1 ? ' all' : '') + ' near your usual.', idea: '' };
+    /* not enough days yet for a usual: the days so far, on average */
+    const t = todayYMD(), parts = [];
+    let n = 0;
+    for (let i = 0; i < 7; i++) if (days[addDays(t, -i)] && ringLine(days[addDays(t, -i)])) n++;
+    if (n < 2) return { head: '', idea: '' };
+    rows.filter(r => r.m.k !== 'hrv').forEach(r => {
+      const v = []; for (let i = r.m.whole ? 1 : 0; i < 7; i++) { const x = hwVal(days, addDays(t, -i), r.m); if (x != null) v.push(x); }
+      if (!v.length) return;
+      const a = avgOf(v);
+      parts.push(r.m.k === 'slept' ? hm(a) + ' of sleep a night' : r.m.k === 'steps' ? r.m.fmt(a) + ' steps a day' : r.m.lc + ' ' + r.m.fmt(a));
+    });
+    return parts.length ? { head: 'So far: ' + andList(parts) + '.', idea: 'After about a week with the ring, this says how the last few days compare with your usual.' } : { head: '', idea: '' };
+  }
+  /* one small chart: seven days in seven slots, bars from zero or dots on a line, and his usual as a dashed line */
+  const HWW = 210, HWH = 56, HWS = HWW / 7, HWB = HWH - 3;
+  function hwChart(days, r, dates, sel) {
+    const m = r.m, vals = dates.map(d => hwVal(days, d, m)), have = vals.filter(v => v != null), u = r.t.usual;
+    let lo, hi;
+    if (m.bars) { lo = 0; hi = Math.max.apply(null, have.concat(u || 0, m.top)) * 1.06; }
+    else { lo = Math.min.apply(null, have.concat(u != null ? [u] : [])); hi = Math.max.apply(null, have.concat(u != null ? [u] : [])); const pad = Math.max(2, (hi - lo) * 0.25); lo -= pad; hi += pad; }
+    const y = v => HWB - (v - lo) / (hi - lo) * (HWB - 7);
+    const f = n => Math.round(n * 10) / 10;
+    let g = '';
+    const si = dates.indexOf(sel);
+    if (si >= 0) g += '<rect class="hw-sel" x="' + f(si * HWS + 1) + '" y="0" width="' + f(HWS - 2) + '" height="' + HWH + '" rx="6"/>';
+    if (u != null) g += '<line class="hw-usual" x1="0" x2="' + HWW + '" y1="' + f(y(u)) + '" y2="' + f(y(u)) + '"/>';
+    if (m.bars) {
+      const w = 16;
+      vals.forEach((v, i) => {
+        const x = i * HWS + (HWS - w) / 2;
+        if (v == null) { g += '<rect class="hw-none" x="' + f(x) + '" y="' + (HWB - 2) + '" width="' + w + '" height="2" rx="1"/>'; return; }
+        const top = Math.min(HWB - 2, y(v)), rr = Math.min(4, (HWB - top) / 2);
+        g += '<path class="hw-bar" d="M' + f(x) + ' ' + HWB + 'V' + f(top + rr) + 'Q' + f(x) + ' ' + f(top) + ' ' + f(x + rr) + ' ' + f(top) + 'H' + f(x + w - rr) + 'Q' + f(x + w) + ' ' + f(top) + ' ' + f(x + w) + ' ' + f(top + rr) + 'V' + HWB + 'Z"/>';
+      });
+    } else {
+      let run = [];
+      const line = () => { if (run.length > 1) g += '<polyline class="hw-line" points="' + run.join(' ') + '"/>'; run = []; };
+      vals.forEach((v, i) => { if (v == null) { line(); return; } run.push(f(i * HWS + HWS / 2) + ',' + f(y(v))); });
+      line();
+      vals.forEach((v, i) => { if (v != null) g += '<circle class="hw-dot" cx="' + f(i * HWS + HWS / 2) + '" cy="' + f(y(v)) + '" r="4.5"/>'; });
+    }
+    dates.forEach((d, i) => { g += '<rect class="hw-hit" data-act="hday" data-id="' + d + '" x="' + f(i * HWS) + '" y="0" width="' + f(HWS) + '" height="' + HWH + '"/>'; });
+    const said = m.name + ', the last seven days: ' + dates.map((d, i) => fDow.format(asDate(d)) + ' ' + (vals[i] != null ? m.fmt(vals[i]) : 'none')).join(', ') + (u != null ? '. Your usual: ' + m.fmt(u) + '.' : '.');
+    return '<svg viewBox="0 0 ' + HWW + ' ' + HWH + '" role="img" aria-label="' + esc(said) + '">' + g + '</svg>';
+  }
+  /* the newest value and when it was: sleep belongs to the morning it ended */
+  function hwLatest(days, m) {
+    const t = todayYMD();
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(t, -i), v = hwVal(days, d, m);
+      if (v == null) continue;
+      const when = m.k === 'slept' ? (i === 0 ? 'last night' : fWeekday.format(asDate(addDays(d, -1))) + ' night')
+        : i === 0 ? (m.k === 'steps' ? 'today so far' : 'today') : i === 1 ? 'yesterday' : fWeekday.format(asDate(d));
+      return { v: v, when: when };
+    }
+    return null;
+  }
   function ringBlock() {
     const head = '<section class="sec" aria-labelledby="ciRg"><h2 class="h" id="ciRg">Health</h2><div class="card">';
-    if (window.LandingApp) {
+    const app = !!window.LandingApp, store = app ? ringStore() : null, days = ringDays(), t = todayYMD();
+    const dates = []; for (let i = 6; i >= 0; i--) dates.push(addDays(t, -i));
+    const rows = HW.map(m => ({ m: m, t: hwTrend(days, m), last: hwLatest(days, m) })).filter(r => r.last && (r.m.k !== 'hrv' || dates.filter(d => hwVal(days, d, r.m) != null).length >= 2));
+    const newest = dates.slice().reverse().find(d => days[d] && ringLine(days[d]));
+    let h = head;
+    if (rows.length) {
+      const said = hwSaid(days, rows);
+      const look = store && store.look && store.look.day === t && Array.isArray(store.look.items) && store.look.items.length ? store.look : null;
+      /* what Health found about last night speaks first; "steady" would only blur it */
+      if (said.head && !(look && said.head.indexOf('A steady') === 0)) h += '<p class="hw-head">' + esc(said.head) + '</p>';
+      if (look) {
+        h += '<div class="hw-look" role="note"><p class="hw-look-h">' + esc(look.h || 'Worth a look') + '</p><ul>' + look.items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
+          (look.note ? '<p class="meta">' + esc(look.note) + '</p>' : '') + (look.warn ? '<p class="meta">' + esc(look.warn) + '</p>' : '') + '</div>';
+      } else if (said.idea) h += '<p class="hw-idea">' + esc(said.idea) + '</p>';
+      const sel = dates.indexOf(S.hDay) >= 0 ? S.hDay : newest;
+      h += '<div class="hw">' + rows.map(r => {
+        return '<div class="hw-k"><span class="hw-n">' + esc(r.m.name) + '</span><span class="hw-v">' + esc(r.m.fmt(r.last.v)) + ' <small>' + esc(r.last.when) + '</small></span>' +
+          (r.t.usual != null ? '<span class="hw-s"><i class="hw-u" aria-hidden="true"></i>usual ' + esc(r.m.fmt(r.t.usual)) + '</span>' : '') + '</div>' +
+          '<div class="hw-c">' + hwChart(days, r, dates, sel) + '</div>';
+      }).join('') +
+        '<div class="hw-dk" aria-hidden="true"></div><div class="hw-days">' + dates.map(d => '<button type="button" data-act="hday" data-id="' + d + '" aria-pressed="' + (d === sel) + '" aria-label="' + esc(fLong.format(asDate(d))) + '">' + esc(fDow.format(asDate(d)).slice(0, 2)) + '</button>').join('') + '</div></div>';
+      const sx = sel && days[sel] && ringLine(days[sel]);
+      h += '<p class="hw-day" aria-live="polite"><b>' + esc(ringDayName(sel)) + ':</b> ' + esc(sx || 'nothing from your ring that day.') + '</p>';
+      const list = dates.slice().reverse().filter(d => days[d] && ringLine(days[d]));
+      if (list.length > 1) h += '<details class="hw-list"><summary>Day by day</summary>' + list.map(d => '<p><b>' + esc(ringDayName(d)) + ':</b> ' + esc(ringLine(days[d])) + '</p>').join('') + '</details>';
+    }
+    if (app) {
       const r = ringHere();
-      return head + (r.pick ? '<p><b>' + esc(ringDayName(r.pick)) + ':</b> ' + esc(r.line) + '</p>' +
-          (r.dev.synced ? '<p class="meta">From ' + esc(r.name) + ', read ' + esc(fDayTime.format(new Date(r.dev.synced))) + '.</p>' : '')
-        : '<p>Your ring\'s heart rate, sleep, steps and blood oxygen. No ring app needed.</p>') +
-        '<div class="row"><button class="btn primary" type="button" data-act="openhealth">Open Health</button></div></div></section>';
+      if (!rows.length) h += '<p>Your ring\'s heart rate, sleep, steps and blood oxygen. No ring app needed.</p>';
+      if (r.dev.synced) h += '<p class="meta">From ' + esc(r.name) + ', read ' + esc(fDayTime.format(new Date(r.dev.synced))) + '.</p>';
+      return h + '<div class="row"><button class="btn primary" type="button" data-act="openhealth">Open Health</button></div></div></section>';
     }
     /* Inside Claude the card is always here too, so the ring has one place on the page. Claude's frame can't use
-       Bluetooth, so Health itself runs in the app; the card lists the days the phone has sent, when there are any. */
-    const list = S.ring.filter(x => validYMD(x.day) && ringLine(x)).slice(0, 4);
+       Bluetooth, so Health itself runs in the app; the card shows the days the phone has sent, when there are any. */
     const appUrl = safeAppUrl((S.appInfo || {}).url);
-    return head + (list.length ? list.map(x => '<p><b>' + esc(ringDayName(x.day)) + ':</b> ' + esc(ringLine(x)) + '</p>').join('') +
-        '<p class="meta">From your ring, sent by the Health page on your phone.</p>'
+    return h + (rows.length ? '<p class="meta">From your ring, sent by the Health page on your phone.</p>'
       : '<p>Your ring\'s heart rate, sleep, steps and blood oxygen. It runs in The Landing app in Chrome on your phone, because Claude\'s pages can\'t use Bluetooth.</p>') +
       (appUrl ? '<div class="row"><a class="btn primary" href="' + esc(appUrl.replace(/\/?$/, '/') + 'health.html') + '" target="_blank" rel="noopener">Open Health</a></div>' : '') +
       '<p class="meta">On your phone the surest way in is the app\'s icon: open it, then Check in, Health. Or press and hold the icon and pick Health.</p></div></section>';
@@ -1255,21 +1400,25 @@
   /* ---------- Health, over the page ----------
      In the phone app, Health (health.html) opens in a frame over this page and stays alive when it's closed, so the
      ring stays connected while the app is open: Chrome forgets a ring whenever the page that picked it closes. Its
-     back link and the phone's back gesture close it. Health tells this page nothing else; it reads the ring's
-     numbers from this phone's storage when it's closed. */
+     back link and the phone's back gesture close it. When Chrome already knows the ring (it was picked here before),
+     Health also starts out of sight as the app opens, reads the ring quietly, and says when it has saved, so the card
+     at the top of Check in shows this morning's numbers before Health is opened. */
   let hLayer = null;
   const healthFrame = () => (hLayer ? hLayer.querySelector('iframe') : null);
   function tellHealth(shown) { const f = healthFrame(); try { if (f && f.contentWindow) f.contentWindow.postMessage({ type: 'landing-health', shown: shown }, location.origin); } catch (e) { /* not there yet */ } }
+  function healthLayer() {
+    if (hLayer) return hLayer;
+    window.LandingHealthLayer = { close: () => closeHealth(false), shown: () => !!(hLayer && !hLayer.hidden) };
+    hLayer = document.createElement('div'); hLayer.className = 'hlayer'; hLayer.hidden = true;
+    const f = document.createElement('iframe'); f.title = 'Health';                 // same address as this page, so Chrome lets it use Bluetooth
+    f.addEventListener('load', () => tellHealth(!hLayer.hidden));
+    f.src = 'health.html';
+    hLayer.appendChild(f); document.body.appendChild(hLayer);
+    return hLayer;
+  }
   function openHealth() {
     if (!window.LandingApp) { location.href = 'health.html'; return; }
-    if (!hLayer) {
-      window.LandingHealthLayer = { close: () => closeHealth(false) };
-      hLayer = document.createElement('div'); hLayer.className = 'hlayer'; hLayer.hidden = true;
-      const f = document.createElement('iframe'); f.title = 'Health';                 // same address as this page, so Chrome lets it use Bluetooth
-      f.addEventListener('load', () => tellHealth(!hLayer.hidden));
-      f.src = 'health.html';
-      hLayer.appendChild(f); document.body.appendChild(hLayer);
-    }
+    healthLayer();
     if (!hLayer.hidden) return;
     hLayer.hidden = false; document.documentElement.classList.add('hl-open');
     try { if (!(history.state && history.state.health)) history.pushState({ health: 1 }, '', location.href); } catch (e) { /* the back link still closes it */ }
@@ -1282,8 +1431,19 @@
     hLayer.hidden = true; document.documentElement.classList.remove('hl-open');
     tellHealth(false); schedule();
   }
+  /* out of sight from the start, only where Chrome can find a ring it knows without asking (getDevices) */
+  function healthQuiet() {
+    if (!window.LandingApp || hLayer) return;
+    const bt = navigator.bluetooth;
+    if (!bt || typeof bt.getDevices !== 'function' || !ringStore().device.id) return;
+    healthLayer();
+  }
   window.addEventListener('popstate', () => { if (hLayer && !hLayer.hidden && !(history.state && history.state.health)) closeHealth(true); });
-  window.addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.type === 'landing-health-close') closeHealth(false); });
+  window.addEventListener('message', e => {
+    if (e.origin !== location.origin || !e.data) return;
+    if (e.data.type === 'landing-health-close') closeHealth(false);
+    else if (e.data.type === 'landing-health-saved') schedule();          // fresh numbers for the card
+  });
   window.LandingPage = Object.assign(window.LandingPage || {}, { openHealth: () => openHealth(), healthOpen: () => !!(hLayer && !hLayer.hidden) });
 
   /* ---------- toast ---------- */
@@ -1755,6 +1915,7 @@
     knowall() { S.knowAll = !S.knowAll; schedule(); },
     readall() { S.readAll = !S.readAll; schedule(); },
     openhealth() { openHealth(); },
+    hday(id) { S.hDay = S.hDay === id ? '' : id; schedule(); },
     lok(id) { if (patchDoc('learned', id, { ok: true, okOn: todayYMD() })) toast('Good. Kept.'); },
     lno(id) { patchDoc('learned', id, { ok: false, okOn: todayYMD(), correction: '' }); },
     fixsave(id) {
@@ -2121,7 +2282,7 @@
     const wantHealth = v === 'health' && !!window.LandingApp;
     if (wantHealth) S.view = 'checkin';
     render();
-    if (wantHealth) setTimeout(openHealth, 0);
+    if (wantHealth) setTimeout(openHealth, 0); else setTimeout(healthQuiet, 0);
     const cl = window.claude;
     if (!cl || typeof cl.use !== 'function') { S.nodb = true; render(); return; }
     cl.use('tts').then(t => { if (!t) return; S.tts = t; try { t.onState(p => { S.speaking = p.state === 'speaking'; schedule(); }); } catch (e) { /* no state events */ } schedule(); }).catch(() => {});
@@ -2144,7 +2305,7 @@
     db.collection('asks').limit(400).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { m[x.id] = x; }); S.asks = m; S.gotAsks = true; got(snap); }, () => {});
     db.collection('checkins').orderBy('date', 'desc').limit(14).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { const k = validYMD(x.id) ? x.id : x.date; if (validYMD(k)) m[k] = x; }); S.checkins = m; got(snap); }, () => {});
     db.collection('readings').orderBy('at', 'desc').limit(60).onSnapshot(snap => { S.readings = rows(snap).filter(x => !x.deleted); got(snap); }, () => {});
-    if (!window.LandingApp) db.collection('ring').orderBy('day', 'desc').limit(7).onSnapshot(snap => { S.ring = rows(snap); schedule(); }, () => {});
+    if (!window.LandingApp) db.collection('ring').orderBy('day', 'desc').limit(21).onSnapshot(snap => { S.ring = rows(snap); schedule(); }, () => {});
     db.collection('learned').limit(200).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { m[x.id] = x; }); S.learned = m; got(snap); }, () => {});
     db.collection('habits').limit(200).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { m[x.id] = x; }); S.habits = m; S.gotHabits = true; got(snap); }, () => {});
     S.weekId = mondayOf(todayYMD());

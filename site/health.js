@@ -89,10 +89,9 @@
       const cut = addDays(todayS(), -(KEEP_DAYS - 1));
       Object.keys(H.days).forEach(k => { if (k < cut) delete H.days[k]; });
       Object.keys(H.sent).forEach(k => { if (k < cut) delete H.sent[k]; });
-      // a short summary of the last week, for The Landing's own Health card
-      for (let i = 0; i < 7; i++) {
-        const k = addDays(todayS(), -i);
-        if (!H.days[k]) continue;
+      /* a short summary of every day kept, and what is worth a look about last night, for The Landing's own Health
+         card (its week, and his usual from the weeks before) */
+      for (const k of Object.keys(H.days)) {
         const m = summary(k);
         H.days[k].sum = { rest: m.rest, low: m.low, high: m.high, steps: m.steps, meters: Math.round(m.meters) };
         if (m.sleep) H.days[k].sum.slept = m.sleep.asleep;
@@ -102,7 +101,10 @@
         if (m.stress) H.days[k].sum.stress = m.stress.avg;
         if (m.temp) H.days[k].sum.temp = m.temp.avg;
       }
+      const look = lookFor(todayS());
+      H.look = look.items.length ? look : null;
       if (!store.set('ring', H)) say('This phone is out of room to keep the ring\'s history.', true);
+      else if (EMBED) { try { window.parent.postMessage({ type: 'landing-health-saved' }, location.origin); } catch (e) { /* the page went away */ } }
     };
     if (now) go(); else saveT = setTimeout(go, 1500);
   }
@@ -211,7 +213,10 @@
     kept: null,            // at this opening, Chrome had the ring ('yes'), didn't ('no'), or can't look rings up ('off')
     lookedUp: null,        // how many rings Chrome said it remembers for this app at opening
     viaList: false,        // the remembered ring couldn't be reached: Connect opens Chrome's list (which looks for it)
-    away: false,           // Health is closed over The Landing's page (its frame stays, out of sight)
+    /* Health is closed over The Landing's page (its frame stays, out of sight); it starts that way when The Landing
+       opens it hidden to read the ring quietly */
+    away: (() => { try { return EMBED && typeof window.parent.LandingHealthLayer.shown === 'function' && !window.parent.LandingHealthLayer.shown(); } catch (e) { return false; } })(),
+    quiet: false,          // a quiet read is looking for the ring
     services: [],
     checks: {},            // name -> true / false / undefined
     syncing: false, lastSync: 0,
@@ -318,6 +323,21 @@
     if (r === 'quiet') { say('Your ring isn\'t in range right now. It connects by itself when it is, while this page is open.'); renderTop(); comeBack(false); }
   }
   const canWatch = () => !!(B.dev && typeof B.dev.watchAdvertisements === 'function');
+  /* Out of sight over The Landing's page, Health still reads the ring once as the app opens or comes back to the
+     front, so The Landing's Health card has this morning's numbers before Health is opened: no live reading, no
+     chooser, and no trying again until Health is opened. */
+  function quietly() {
+    if (S.locked || !B.dev || document.hidden || !S.away || S.quiet) return;
+    if (B.ready) { if (!S.syncing && Date.now() - S.lastSync > 10 * 60000) sync(2, true); return; }
+    if (S.state !== 'off') return;
+    S.quiet = true;
+    /* heard, or no way to listen: connect. Not heard in 20 seconds: one try anyway, in case Chrome doesn't pass on what
+       a ring says to a page out of sight */
+    (canWatch() ? watchFor(B.dev, 20000) : Promise.resolve('unsupported')).then(r => {
+      S.quiet = false;
+      if (r !== 'stopped' && B.dev && !B.ready && S.state === 'off' && S.away && !document.hidden) connect(true);
+    });
+  }
 
   async function connect(auto) {
     if (!B.dev || S.state === 'connecting') return;
@@ -888,22 +908,31 @@
       box.appendChild(stat('Skin, overnight' + (d != null ? ', ' + (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1) + ' vs usual' : ''), toF(m.temp.avg).toFixed(1), '°F'));
     }
   }
-  /* A night off this ring's usual, said plainly; and, until there is a usual, how far along the page is. */
+  /* A night off this ring's usual, said plainly: the heading, each change, and what to make of them. The Landing's
+     Health card shows the same words about last night (save keeps them as H.look). */
+  function lookFor(s) {
+    const g = signals(s);
+    const out = { day: s, h: '', items: g.off.map(o => o.text + '.'), note: '', warn: '', learning: g.learning };
+    if (g.warn) out.items.push(g.warn + '.');
+    if (!out.items.length) return out;
+    out.h = g.off.length >= 2 ? 'Your body may be fighting something' : 'Worth a look';
+    out.note = g.off.length >= 2
+      ? 'Together, changes like these often come a day or two before a cold. An easier day, plenty to drink and an early night help. This isn\'t a diagnosis: if you feel unwell, or it lasts more than a few days, check with your doctor.'
+      : g.off.length === 1 ? 'One change on its own is usually a short night, a late meal, a drink or a hard workout. Worth watching, not worrying about.' : '';
+    out.warn = g.warn ? 'About blood oxygen: a ring can read low when it sits loose or your hand is cold. If it keeps happening, mention it to your doctor.' : '';
+    return out;
+  }
+  /* ...and, until there is a usual, how far along the page is. */
   function renderLook() {
-    const g = signals(S.sel), m = summary(S.sel), list = $('lookList');
+    const g = lookFor(S.sel), m = summary(S.sel), list = $('lookList');
     list.textContent = '';
-    const has = g.off.length > 0 || !!g.warn;
+    const has = g.items.length > 0;
     $('lookBox').hidden = !has;
     if (has) {
-      $('lookH').textContent = g.off.length >= 2 ? 'Your body may be fighting something' : 'Worth a look';
-      g.off.forEach(o => list.appendChild(el('li', null, o.text + '.')));
-      if (g.warn) list.appendChild(el('li', null, g.warn + '.'));
-      const note = g.off.length >= 2
-        ? 'Together, changes like these often come a day or two before a cold. An easier day, plenty to drink and an early night help. This isn\'t a diagnosis: if you feel unwell, or it lasts more than a few days, check with your doctor.'
-        : g.off.length === 1 ? 'One change on its own is usually a short night, a late meal, a drink or a hard workout. Worth watching, not worrying about.' : '';
-      $('lookNote').textContent = note; $('lookNote').hidden = !note;
-      $('lookWarn').textContent = g.warn ? 'About blood oxygen: a ring can read low when it sits loose or your hand is cold. If it keeps happening, mention it to your doctor.' : '';
-      $('lookWarn').hidden = !g.warn;
+      $('lookH').textContent = g.h;
+      g.items.forEach(t => list.appendChild(el('li', null, t)));
+      $('lookNote').textContent = g.note; $('lookNote').hidden = !g.note;
+      $('lookWarn').textContent = g.warn; $('lookWarn').hidden = !g.warn;
     }
     const learning = g.learning < USUAL_NIGHTS && (m.rest != null || !!m.temp || !!m.hrv);
     $('learnNote').hidden = !learning;
@@ -1347,7 +1376,7 @@
       dir => { const at = SC.at == null ? new Date().getHours() : SC.at + dir; return Math.max(0, Math.min(23, at)); });
     wireChart('sleepChart', sleepTip, sleepAt, dir => (!SL.parts.length ? null : SL.at < 0 ? 0 : Math.max(0, Math.min(SL.parts.length - 1, SL.at + dir))));
     if ('ResizeObserver' in window) { let last = 0; new ResizeObserver(() => { const w = document.body.clientWidth; if (w !== last) { last = w; renderDay(); drawTrace(); } }).observe(document.body); }
-    document.addEventListener('visibilitychange', () => (away() ? outOfSight() : backInSight()));
+    document.addEventListener('visibilitychange', () => { if (!away()) backInSight(); else { outOfSight(); quietly(); } });
     if (EMBED) {
       /* Over The Landing's page: it says when Health is opened and closed, and the back link closes it there */
       window.addEventListener('message', e => {
@@ -1394,7 +1423,7 @@
     send();
     const dev = await remembered();
     S.kept = dev ? 'yes' : canLookUp() ? 'no' : 'off';
-    if (dev) { H.keep.ok = Date.now(); save(); adopt(dev); if (canWatch()) comeBack(true); else { say('Connecting to your ring…'); connect(true); } }
+    if (dev) { H.keep.ok = Date.now(); save(); adopt(dev); if (S.away) quietly(); else if (canWatch()) comeBack(true); else { say('Connecting to your ring…'); connect(true); } }
     else if (H.device.id || H.keep.at) {
       const lost = S.kept === 'no' && H.keep.at && !(H.keep.lostAt > H.keep.at);
       if (lost) { H.keep.lost = (H.keep.lost || 0) + 1; H.keep.lostAt = Date.now(); save(); }
