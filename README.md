@@ -158,7 +158,10 @@ which is why this page lives only here.
   https://github.com/WebBluetoothCG/web-bluetooth/blob/main/implementation-status.md). With them on, the page
   connects with no chooser and reconnects whenever the ring comes back in range while the page is open; without them
   it is Connect plus one tap, once per opening of the app. The ring section says which, and spells out the optional
-  steps under **Never pick the ring again**.
+  steps under **Never pick the ring again**. Since December 10, 2026 the page also notes what Chrome actually did:
+  the first pick after the settings are on is the one Chrome should keep; if a later opening finds Chrome has lost
+  the ring anyway, Health says so, counts it, and shows the settings again (the second one, the new permissions
+  backend, is what makes Chrome keep it). **Ring details** carry the same in a Remembering line.
 - `page.js` and the main page's styles are built from the private page in Claude (`tools/build_app.py`). The Health
   frame, the card at the top of Check in and the ring in Life were added here first (December 10, 2026), so the
   private page needs the same changes before the app is next rebuilt from it.

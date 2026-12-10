@@ -18,6 +18,7 @@
      unlinked        the phone isn't linked to The Landing (Health should stay locked)
      remembered      Chrome already knows this ring (getDevices finds it)
      watch           Chrome's experimental web features are on (watchAdvertisements works)
+     noGetDevices    they are off: Chrome can't look a ring up again (no getDevices)
      outOfRange      the ring starts out of range; window.__mockRange(true) brings it back
      noneFound       Chrome's list closes with no ring picked (asleep, or paired in the phone's Bluetooth settings)
    Nothing here is used by the real app. */
@@ -292,6 +293,7 @@
     },
     async getDevices() { return MODE.remembered ? [device] : []; }
   };
+  if (MODE.noGetDevices) delete bt.getDevices;     // Chrome's Experimental Web Platform features are off
   Object.defineProperty(navigator, 'bluetooth', { value: bt, configurable: true });
 
   /* the page's database, standing in for The Landing's sealed channel */

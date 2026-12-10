@@ -74,6 +74,9 @@
     out.sent = out.sent && typeof out.sent === 'object' ? out.sent : {};
     out.prefs = Object.assign({ autoLive: true }, out.prefs && typeof out.prefs === 'object' ? out.prefs : {});
     if (typeof out.prefs.nick !== 'string') delete out.prefs.nick;
+    /* whether Chrome kept the ring: when it was last picked while Chrome could look rings up again (getDevices), and
+       how often Chrome had lost it by the next opening anyway */
+    out.keep = out.keep && typeof out.keep === 'object' ? out.keep : {};
     return out;
   }
   const H = load();
@@ -205,6 +208,7 @@
     o2Set: null,           // { enabled }: whether the ring measures blood oxygen by itself (false: it didn't answer)
     hrvSet: null, stressSet: null, tempSet: null,     // the same for HRV, stress and skin temperature
     ringFields: [],        // which of LATER_FIELDS The Landing's morning run takes (meta/config.ringFields)
+    kept: null,            // at this opening, Chrome had the ring ('yes'), didn't ('no'), or can't look rings up ('off')
     away: false,           // Health is closed over The Landing's page (its frame stays, out of sight)
     services: [],
     checks: {},            // name -> true / false / undefined
@@ -260,6 +264,7 @@
       return;
     }
     adopt(dev);
+    if (canLookUp()) { H.keep.at = Date.now(); S.kept = S.kept === 'yes' ? 'yes' : 'picked'; save(); }
     await connect();
   }
   function adopt(dev) {
@@ -270,7 +275,10 @@
     H.device.name = dev.name || H.device.name || '';
     save();
   }
-  /* A ring this phone has met before can be reached without the chooser, where Chrome allows it. */
+  /* A ring this phone has met before can be reached without the chooser, where Chrome allows it: Chrome looks rings up
+     again (getDevices) only with its Experimental Web Platform features on, and keeps them from one opening to the
+     next only with its new permissions backend for Web Bluetooth on too. */
+  const canLookUp = () => hasBt() && typeof navigator.bluetooth.getDevices === 'function';
   async function remembered() {
     if (!hasBt() || !navigator.bluetooth.getDevices || !H.device.id) return null;
     try { return (await navigator.bluetooth.getDevices()).find(d => d.id === H.device.id) || null; } catch (e) { return null; }
@@ -1031,11 +1039,15 @@
     if (document.activeElement !== nick) nick.value = H.prefs.nick || '';
     nick.placeholder = H.device.name || 'Your ring';
     $('nickNote').textContent = H.device.name ? 'The Landing calls it this. Chrome\'s list of rings still shows the name it came with, "' + H.device.name + '".' : 'The Landing calls it this.';
-    const auto = hasBt() && typeof navigator.bluetooth.getDevices === 'function' && (!B.dev || canWatch());
-    $('autoNote').textContent = auto ? 'Finds your ring by itself: while The Landing is open, it connects whenever the ring is in range.'
+    const kept = S.kept || (canLookUp() ? 'no' : 'off');
+    const lost = kept !== 'yes' && kept !== 'off' && !!H.keep.lost;
+    $('autoNote').textContent = kept === 'yes' ? (canWatch() ? 'Chrome remembers your ring: while The Landing is open, Health connects whenever the ring is in range.' : 'Chrome remembers your ring: Health connects by itself when it opens.')
+      : lost ? 'Chrome isn\'t keeping your ring from one opening to the next (' + H.keep.lost + (H.keep.lost === 1 ? ' time' : ' times') + ' so far), so it asks once each time you open the app. The second setting below is the one that makes Chrome keep it.'
+      : kept === 'picked' ? 'Picked. With Chrome\'s two test settings on, Health finds it by itself from the next time on.'
+      : kept === 'no' ? 'Pick your ring once more and Chrome keeps it from then on.'
       : EMBED ? 'Stays connected while The Landing is open, so Chrome asks you to pick the ring once each time you open the app, not each time you open Health.'
       : 'Chrome asks you to pick the ring each time this page opens. Open Health from The Landing (Check in, then Health) and it stays connected while the app is open.';
-    $('flagsBox').hidden = auto || !hasBt();
+    $('flagsBox').hidden = !hasBt() || (kept !== 'off' && !lost);
   }
   function renderAuto(k, box, noteId, words) {
     const o = S[AUTO[k].state], c = $(box);
@@ -1084,9 +1096,16 @@
     if (H.device.hw) line('Hardware', H.device.hw);
     if (S.services.length) line('Offers', S.services.join(', '));
     if (H.device.synced) line('Logs last read', whenText(H.device.synced));
+    if (hasBt()) line('Remembering', rememberText());
     if (S.log.length) { const d = el('details'); d.appendChild(el('summary', null, 'The last messages')); d.appendChild(el('pre', null, S.log.slice(-16).join('\n'))); box.appendChild(d); }
     const o = H.o2last;
     if (o && Array.isArray(o.lines)) { const d = el('details'); d.appendChild(el('summary', null, 'The last blood oxygen try, ' + whenText(o.at))); d.appendChild(el('pre', null, o.lines.join('\n') || '(the ring sent nothing)')); box.appendChild(d); }
+  }
+  /* what Chrome did with the ring between openings, for the details and for Claude */
+  function rememberText() {
+    return 'Chrome ' + (canLookUp() ? 'can look rings up again' : 'can\'t look rings up again (test settings off)') +
+      ' · at this opening: ' + ({ yes: 'Chrome had the ring', no: 'Chrome didn\'t have it', off: 'not asked', picked: 'Chrome didn\'t have it (picked since)' }[S.kept] || '?') +
+      ' · last pick with lookups on: ' + (H.keep.at ? whenText(H.keep.at) : 'none') + ' · lost since a pick: ' + (H.keep.lost || 0) + ' · last found by itself: ' + (H.keep.ok ? whenText(H.keep.ok) : 'never');
   }
   function detailsText() {
     const c = S.checks;
@@ -1099,6 +1118,7 @@
         + ' · log setting ' + yes('setting') + (S.hrSet ? ' (' + (S.hrSet.enabled ? 'every ' + S.hrSet.minutes + ' min' : 'off') + ')' : '') + ' · logs ' + yes('logs') + ' · live ' + yes('live'),
       'Browser: ' + (navigator.userAgent || '').replace(/\s+/g, ' ').slice(0, 160),
       'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?') + (EMBED ? ' · opened over The Landing' : ''),
+      'Remembering: ' + rememberText() + ' · watching for the ring: ' + (canWatch() || (typeof BluetoothDevice !== 'undefined' && 'watchAdvertisements' in BluetoothDevice.prototype) ? 'yes' : 'no'),
       'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + onOff(S.o2Set) + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
       'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature answer ' + S.tempRead.bytes + ' bytes)' : '') +
         ' · today: ' + counts(todayS()) + ' · sent to Claude: ' + (S.ringFields.length ? S.ringFields.join(', ') : 'not the newer ones yet'),
@@ -1363,8 +1383,16 @@
     if (!hasBt()) { noBluetooth(); send(); return; }
     send();
     const dev = await remembered();
-    if (dev) { adopt(dev); if (canWatch()) comeBack(true); else { say('Connecting to your ring…'); connect(true); } }
-    else if (H.device.id) say('Tap Connect your ring to pick it up again.');
+    S.kept = dev ? 'yes' : canLookUp() ? 'no' : 'off';
+    if (dev) { H.keep.ok = Date.now(); save(); adopt(dev); if (canWatch()) comeBack(true); else { say('Connecting to your ring…'); connect(true); } }
+    else if (H.device.id || H.keep.at) {
+      const lost = S.kept === 'no' && H.keep.at && !(H.keep.lostAt > H.keep.at);
+      if (lost) { H.keep.lost = (H.keep.lost || 0) + 1; H.keep.lostAt = Date.now(); save(); }
+      say(S.kept === 'off' ? 'Tap Connect your ring to pick it up again.'
+        : H.keep.at ? 'Chrome didn\'t keep your ring since you last picked it. Tap Connect your ring to pick it, and check the second setting under Never pick the ring again, below.'
+        : 'Tap Connect your ring and pick it. With Chrome\'s two test settings on, that is the last time: Chrome keeps it after that.');
+    }
+    render();
   }
   start();
 
