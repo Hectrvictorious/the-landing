@@ -4,7 +4,9 @@
    page's database so what would be sent to Claude can be checked. Options come from window.__MOCK_RING__:
      name            the ring's Bluetooth name (default R02_A1B2)
      unsupported     the ring connects but doesn't offer the COLMI channel
-     ignoreContinue  the ring ends each live session after 20 readings, whatever the page says
+     endsEarly       the ring ends each live reading by itself after 20 messages
+     ring2           a COLMI Ring 2: it warms up longer before a live reading, and measures only when the reading is
+                     started the way its own app starts it (69 01 00, 69 03 25)
      unlinked        the phone isn't linked to The Landing (Health should stay locked)
      remembered      Chrome already knows this ring (getDevices finds it)
      watch           Chrome's experimental web features are on (watchAdvertisements works)
@@ -23,7 +25,7 @@
   const bcd = n => ((Math.floor(n / 10) % 10) << 4) | (n % 10);
   const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
   const log = window.__ringLog = [];
-  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, clock: null, continues: 0, starts: 0, stops: 0, finds: 0 };
+  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [] };
 
   /* a made-up day: asleep until 6:30, a walk at 7:30, ordinary the rest; nothing logged after "now" today */
   const dayStartLocal = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - off); return d; };
@@ -80,19 +82,26 @@
   }
 
   /* ---------- the ring's side of the conversation ---------- */
+  /* A live reading: after one start the ring sends a message every quarter second (the real ones, every half second)
+     until it is told to stop: zeros while it warms up, then readings. Any start, even a "continue" (69 xx 03) for a
+     reading already under way, begins again from the warm-up, as the real rings do. The COLMI Ring 2 warms up for
+     about 15 seconds (heart rate) and 25 (blood oxygen); here 16 and 24 messages, so 4 and 6 seconds. */
   const live = { kind: 0, left: 0, n: 0, timer: 0 };
   let noteTimer = 0, stepsToday = 0;
   function stopAll() { clearInterval(live.timer); live.kind = 0; clearInterval(noteTimer); }
-  function startLive(kind, action) {
-    if (action === 3) { state.continues++; if (!MODE.ignoreContinue && live.kind === kind) live.left = 20; return; }
-    state.starts++;
+  function startLive(kind, sub) {
+    state.starts++; state.liveStarts.push([kind, sub]);
+    if (sub === 3) state.continues++;
     clearInterval(live.timer);
-    live.kind = kind; live.left = 20; live.n = 0;
+    const warm = MODE.ring2 ? (kind === 1 ? 16 : 24) : (kind === 1 ? 3 : 2);
+    const asItsAppAsks = !MODE.ring2 || (kind === 1 ? sub === 0 : sub === 0x25);
+    live.kind = kind; live.left = MODE.endsEarly ? 20 : Infinity; live.n = 0;
     live.timer = setInterval(() => {
       if (!live.kind || live.left <= 0) { clearInterval(live.timer); live.kind = 0; return; }
       live.left--; live.n++;
-      if (kind === 1) send(pk(105, [1, 0, live.n <= 3 ? 0 : 70 + (live.n % 7)]));
-      else if (kind === 3) send(pk(105, [3, 0, live.n <= 2 ? 0 : 96 + (live.n % 3)]));
+      const v = !asItsAppAsks || live.n <= warm ? 0 : kind === 1 ? 70 + (live.n % 7) : 96 + (live.n % 3);
+      if (kind === 1) send(pk(105, [1, 0, v]));
+      else if (kind === 3) send(pk(105, [3, 0, v, v ? 1 : 0]));
     }, 250);
   }
   const ring = {

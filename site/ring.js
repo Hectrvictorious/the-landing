@@ -75,16 +75,19 @@
     hrSettingsWrite: (enabled, minutes) => packet(CMD.HR_SETTINGS, [2, enabled ? 1 : 2, Math.max(1, Math.min(255, minutes | 0))]),
     /* 0 is today, 1 the day before, and so on */
     steps: dayOffset => packet(CMD.STEPS, [dayOffset & 255, 0x0f, 0x00, 0x5f, 0x01]),
-    liveStart: kind => packet(CMD.LIVE, [kind, 1]),
-    liveContinue: kind => packet(CMD.LIVE, [kind, 3]),
+    /* A live reading starts the way the ring maker's own app (QRing) starts one: heart rate 69 01 00, blood oxygen
+       69 03 25. Then nothing more is sent until the stop. A ring hears every start (and the "continue" some
+       open-source clients send) as a new reading, and the newer rings warm up for 15 to 25 seconds before their first
+       number, so a reminder every few seconds would keep them warming up for ever. */
+    liveStart: kind => packet(CMD.LIVE, [kind, kind === LIVE.HEART_RATE ? 0 : 0x25]),
     liveStop: kind => packet(CMD.LIVE_STOP, [kind, 0, 0])
   };
 
   /* ---------- what the ring sends back ---------- */
   const read = {
     battery: p => ({ level: p[1], charging: p[2] !== 0 }),
-    /* a live reading. error 0: a good reading, and a value of 0 means it is still measuring;
-       1: the ring isn't sitting right on the finger; 2: a passing hiccup, wait for the next one */
+    /* a live reading, about two a second while the ring measures. error 0: a good reading, and a value of 0 means it
+       is still warming up; 1: the ring isn't sitting right on the finger; 2: a passing hiccup, wait for the next one */
     live: p => ({ kind: p[1], error: p[2], value: p[3] }),
     hrSettings: p => ({ enabled: p[2] === 1 ? true : p[2] === 2 ? false : null, minutes: p[3] }),
     /* something the ring says without being asked: new readings are ready, its battery, or the day's running totals */
