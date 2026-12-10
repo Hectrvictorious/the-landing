@@ -54,9 +54,12 @@ def main_card(browser, base):
     """The main page's Check in view: in the phone app the card reads this phone's ring history and opens Health;
     inside Claude (no LandingApp) it lists the days the phone has sent."""
     import base64, datetime
+    from zoneinfo import ZoneInfo
     key = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
-    today = datetime.date.today().isoformat()
-    yday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    # the page's days are the owner's (Eastern), so between 7 PM and midnight there the date here must be Eastern too
+    now = datetime.datetime.now(ZoneInfo('America/New_York')).date()
+    today = now.isoformat()
+    yday = (now - datetime.timedelta(days=1)).isoformat()
     docs = {'days/' + today: {'date': today}, 'meta/config': {},
             'ring/' + today: {'day': today, 'by': 'ring', 'rest': 57, 'low': 51, 'high': 128, 'steps': 3120, 'meters': 2400},
             'ring/' + yday: {'day': yday, 'by': 'ring', 'rest': 59, 'low': 53, 'high': 140, 'steps': 9050, 'meters': 7100}}
@@ -131,6 +134,9 @@ def main():
         y = page.evaluate("window.LandingHealth.summary(Object.keys(window.LandingHealth.history().days).sort().slice(-2)[0])")
         check(y['rest'] is not None and 50 <= y['rest'] <= 62, 'resting heart rate comes from the lowest half hour (' + str(y['rest']) + ')')
         check(y['steps'] > 0 and y['meters'] > 0, 'steps and distance were read (' + str(y['steps']) + ' steps)')
+        # the charts are checked on yesterday, a whole day of the pretend ring's log whatever the time is now
+        # (just after midnight, today has almost nothing in it yet)
+        page.locator('#days .drow').nth(1).click()
         check(page.locator('#dayChart path.chart-l').count() >= 1, 'the day chart draws the log')
         check(page.locator('#stepChart path.chart-b').count() >= 1, 'the steps chart draws bars')
         check(page.locator('#days .drow').count() == 7, 'the week list has seven days')
@@ -146,7 +152,7 @@ def main():
         check(page.is_visible('#tipSteps') and 'steps' in page.inner_text('#tipSteps'), 'the steps chart shows the hour under the pointer (' + page.inner_text('#tipSteps').replace('\n', ' ') + ')')
         page.focus('#dayChart'); page.keyboard.press('ArrowLeft')
         check(page.is_visible('#tipDay'), 'the heart-rate chart can be read with the arrow keys')
-        page.mouse.move(5, 5); page.locator('#liveH').scroll_into_view_if_needed()
+        page.mouse.move(5, 5); page.locator('#days .drow').nth(0).click(); page.locator('#liveH').scroll_into_view_if_needed()
         # what would go to Claude
         page.wait_for_function('() => window.__sent.length > 0', timeout=8000)
         sent = page.evaluate('window.__sent')
@@ -197,14 +203,29 @@ def main():
             page.screenshot(path=os.path.join(a.shots, 'health-dark.png'), full_page=True)
         ctx.close()
 
-        # ---------- a COLMI Ring 2: its own name, the same language ----------
-        ctx, page, errors = open_page(browser, base, {'name': 'COLMI Ring 2'})
+        # ---------- a COLMI Ring 2: its own name, the same language, a longer warm-up ----------
+        ctx, page, errors = open_page(browser, base, {'name': 'COLMI Ring 2', 'ring2': True})
         page.click('#bConnect')
+        page.wait_for_function("() => /about 15 seconds/.test(document.getElementById('what').textContent)", timeout=20000)
+        check(True, 'while the ring warms up, it says how long a reading takes')
         page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
         page.wait_for_timeout(800)
         checks = page.evaluate('window.LandingHealth.state().checks')
         check(all(checks.get(k) is True for k in ('found', 'channel', 'clock', 'battery', 'setting', 'logs', 'live')), 'a COLMI Ring 2 passes every first-connection check')
         check(page.text_content('#ringName') == 'COLMI Ring 2', 'and the page calls it by its name')
+        page.wait_for_timeout(11000)
+        st = page.evaluate('window.__ringState')
+        check(st['liveStarts'] and st['liveStarts'][0] == [1, 0], "live heart rate starts the way the ring's own app starts it (69 01 00)")
+        check(len(st['liveStarts']) == 1 and st['continues'] == 0, 'and nothing interrupts the ring while it measures (' + str(len(st['liveStarts'])) + ' starts in 15 seconds)')
+        check(page.inner_text('#what') == 'Live', 'live heart rate keeps coming after 15 seconds')
+        page.click('#bSpo2')
+        page.wait_for_function("() => /Blood oxygen \\d+%/.test(document.getElementById('say').textContent)", timeout=40000)
+        check(True, 'a COLMI Ring 2 gives a blood oxygen reading after its warm-up (' + page.inner_text('#say') + ')')
+        st = page.evaluate('window.__ringState')
+        ox = [x for x in st['liveStarts'] if x[0] == 3]
+        check(ox == [[3, 0x25]], "blood oxygen starts once, the way the ring's own app starts it (69 03 25)")
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
+        check(True, 'and live heart rate comes back after it')
         check(not errors, 'no errors with a COLMI Ring 2' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
@@ -225,7 +246,7 @@ def main():
         ctx.close()
 
         # ---------- a ring that ends live sessions early ----------
-        ctx, page, errors = open_page(browser, base, {'ignoreContinue': True})
+        ctx, page, errors = open_page(browser, base, {'endsEarly': True})
         page.click('#bConnect')
         page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
         page.wait_for_timeout(13000)

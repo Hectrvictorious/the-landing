@@ -85,10 +85,15 @@ Chrome over Bluetooth, with no app of the ring maker's. Open it from the Health 
 app's icon and pick Health. Web Bluetooth works in Chrome on Android (the installed app or a tab), not in Samsung
 Internet or Firefox, and not inside Claude's artifact frame, which is why this page lives only here.
 
-- It shows the heart rate live (the ring measures again every few seconds while the page is open; a live session
-  pauses itself after 15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the
-  last three days each time it connects (a week on request), checks blood oxygen on demand, and can turn on or change
-  how often the ring logs heart rate by itself.
+- It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
+  15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each
+  time it connects (a week on request), checks blood oxygen on demand, and can turn on or change how often the ring
+  logs heart rate by itself.
+- Live readings start the way the ring maker's own app (QRing) starts them, heart rate `69 01 00` and blood oxygen
+  `69 03 25`, and nothing else is sent until the stop: a ring hears any start, and the "continue" some open-source
+  clients send, as a new reading and warms up again. The COLMI Ring 2 warms up for about 15 seconds (heart rate) and
+  25 (blood oxygen) before its first number, so until December 9, 2026, when the page sent a reminder every 10
+  seconds, it never got past its warm-up.
 - The ring keeps whatever clock it is given and has no time zones. Like Gadgetbridge and the ring maker's own app,
   the page gives it the phone's local time, so the ring's days are the phone's days.
 - The phone keeps 30 days in its own storage (`tl.ring`). Each day's numbers go to the private page as one whole

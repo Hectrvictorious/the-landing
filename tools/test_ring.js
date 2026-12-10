@@ -51,8 +51,13 @@ t('battery', () => {
 });
 
 t('live reading and live error', () => {
-  const start = Ring.build.liveStart(Ring.LIVE.HEART_RATE);
-  assert.strictEqual(start[0], 105); assert.strictEqual(start[1], 1); assert.strictEqual(start[2], 1); assert.strictEqual(start[15], 105 + 1 + 1);
+  // started the way the ring maker's app (QRing) starts them: heart rate 69 01 00 and blood oxygen 69 03 25, the bytes
+  // the RingLife project verified on a COLMI Ring 2 (https://github.com/CristianPale/ringlife, docs/protocol.md)
+  same(Ring.build.liveStart(Ring.LIVE.HEART_RATE), [105, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 106]);
+  same(Ring.build.liveStart(Ring.LIVE.SPO2), Buffer.from('69032500000000000000000000000091', 'hex'));
+  assert.strictEqual(Ring.build.liveContinue, undefined);     // nothing interrupts a reading: a ring hears it as a new start
+  // the Ring 2's blood oxygen reading, in the layout RingLife documents: 97 %
+  assert.deepStrictEqual(Ring.read.live(Ring.packet(105, [3, 0, 0x61, 1])), { kind: 3, error: 0, value: 97 });
   const stop = Ring.build.liveStop(Ring.LIVE.SPO2);
   assert.strictEqual(stop[0], 106); assert.strictEqual(stop[1], 3); assert.strictEqual(stop[15], 106 + 3);
   assert.deepStrictEqual(Ring.read.live(bytes('i\x01\x00N\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xb8')), { kind: 1, error: 0, value: 78 });

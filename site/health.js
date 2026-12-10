@@ -18,8 +18,8 @@
   const LS = 'tl.';
   const KEEP_DAYS = 30;
   const LIVE_LIMIT = 15 * 60000;   // a live session pauses itself after this long, to spare the ring's battery
-  const QUIET = 6000;              // no word from the ring this long while live: ask again
-  const NUDGE = 10000;             // while live, remind the ring to keep measuring this often
+  const QUIET = 6000;              // no word from the ring this long while live: its reading ended, start another
+  const SPO2_MAX = 60000;          // blood oxygen: give up after this long (the ring warms up for about 25 seconds)
   const SEND_EVERY = 2 * 3600e3;   // today's numbers go to Claude at most this often (finished days go once)
   const SVG = 'http://www.w3.org/2000/svg';
 
@@ -125,7 +125,7 @@
     missed: false,         // the last chooser closed with no ring picked
     log: []                // the last messages, for "Copy the details"
   };
-  const L = { on: false, since: 0, heard: 0, nudged: 0, value: 0, valueAt: 0, err: 0, trace: [], acc: null, timer: 0 };
+  const L = { on: false, since: 0, heard: 0, value: 0, valueAt: 0, err: 0, trace: [], acc: null, timer: 0 };
   let sayT = 0;
   function say(text, bad) { const e = $('say'); e.textContent = text || ''; e.classList.toggle('bad', !!bad); clearTimeout(sayT); if (text && !bad) sayT = setTimeout(() => { if (e.textContent === text) e.textContent = ''; }, 12000); }
   function note(dir, p) {
@@ -244,6 +244,7 @@
     const was = B.ready;
     B.ready = false; S.state = 'off';
     if (L.on) { L.on = false; clearInterval(L.timer); keepMinute(); }
+    if (O.done) O.done();                       // a blood oxygen reading under way ends with what it has
     B.waiters.splice(0).forEach(w => { clearTimeout(w.timer); w.done(w.partial ? w.partial() : null); });
     render();
     if (!was || document.hidden) return;
@@ -388,7 +389,7 @@
   /* ---------- live heart rate ---------- */
   async function liveStart() {
     if (!B.ready || L.on || S.syncing || O.on) return;
-    L.on = true; L.since = Date.now(); L.heard = Date.now(); L.nudged = Date.now(); L.err = 0;
+    L.on = true; L.since = Date.now(); L.heard = Date.now(); L.err = 0;
     clearInterval(L.timer); L.timer = setInterval(liveTick, 1000);
     renderTop();
     try { await write(R.build.liveStart(R.LIVE.HEART_RATE)); } catch (e) { L.on = false; clearInterval(L.timer); say(explain(e), true); renderTop(); }
@@ -403,8 +404,10 @@
     if (!L.on) return;
     const now = Date.now();
     if (now - L.since > LIVE_LIMIT) { liveStop('Live heart rate paused after 15 minutes to spare the ring\'s battery. Tap Live heart rate to keep going.'); return; }
+    /* The ring sends about two messages a second while it measures (zeros while it warms up), so gone quiet means its
+       reading ended, or it never heard the start: start another. Nothing else is sent while it measures, because a
+       ring hears any start as a new reading and warms up again from the beginning. */
     if (now - L.heard > QUIET) { L.heard = now; write(R.build.liveStart(R.LIVE.HEART_RATE)).catch(() => {}); }
-    else if (now - L.nudged > NUDGE) { L.nudged = now; write(R.build.liveContinue(R.LIVE.HEART_RATE)).catch(() => {}); }
     renderTop();
   }
   function live(p) {
@@ -439,21 +442,34 @@
     renderWeek();
   }
 
-  /* ---------- blood oxygen, one reading at a time ---------- */
-  const O = { on: false, vals: [], done: null };
-  function oxygenHeard(r) { if (!O.on || r.error || !r.value || r.value < 70 || r.value > 100) return; O.vals.push(r.value); if (O.vals.length >= 4 && O.done) O.done(); }
+  /* ---------- blood oxygen, one reading at a time ----------
+     Like the ring maker's app: one start, then the ring sends zeros while it warms up (about 25 seconds on the newer
+     rings), then readings that go back and forth between two close numbers. The page keeps the middle one of the first
+     few, about four seconds' worth, and never interrupts the warm-up. */
+  const O = { on: false, vals: [], done: null, heard: 0, err: 0, run: 0 };
+  function oxygenHeard(r) {
+    if (!O.on) return;
+    O.heard = Date.now();
+    if (r.error === 1) { O.err = 1; return; }
+    if (r.error || !r.value || r.value < 70 || r.value > 100) return;
+    O.err = 0;
+    O.vals.push(r.value);
+    if (O.vals.length === 1) { const run = O.run; setTimeout(() => { if (O.run === run && O.done) O.done(); }, 4000); }
+    if (O.vals.length >= 6 && O.done) O.done();
+  }
   async function oxygen() {
     if (!B.ready || O.on) return;
     const wasLive = L.on;
     if (wasLive) await liveStop('', true);
-    O.on = true; O.vals = []; renderTop();
-    say('Measuring blood oxygen. Keep your hand still for about 30 seconds…');
+    O.on = true; O.vals = []; O.err = 0; O.heard = Date.now(); O.run++; renderTop();
+    say('Measuring blood oxygen. Rest your hand and keep it still, about 30 seconds…');
     await write(R.build.liveStart(R.LIVE.SPO2)).catch(() => {});
     await new Promise(res => {
-      let over = false;
-      const nudge = setInterval(() => { write(R.build.liveContinue(R.LIVE.SPO2)).catch(() => {}); }, NUDGE);
-      const finish = () => { if (over) return; over = true; clearInterval(nudge); clearTimeout(cap); O.done = null; res(); };
-      const cap = setTimeout(finish, 45000);
+      let over = false, asked = 1;
+      const finish = () => { if (over) return; over = true; clearInterval(watch); clearTimeout(cap); O.done = null; res(); };
+      // a ring that says nothing at all didn't hear the start: ask once more
+      const watch = setInterval(() => { if (Date.now() - O.heard > 8000 && asked < 2) { asked++; O.heard = Date.now(); write(R.build.liveStart(R.LIVE.SPO2)).catch(() => {}); } }, 1000);
+      const cap = setTimeout(finish, SPO2_MAX);
       O.done = finish;
     });
     O.on = false;
@@ -464,7 +480,8 @@
       x.spo2 = (x.spo2 || []).concat([[minuteOf(d), v]]).slice(-48);
       save(true);
       say('Blood oxygen ' + v + '%.');
-    } else say('The ring couldn\'t get a blood oxygen reading. Snug it on your finger, rest your hand, and try again.', true);
+    } else say(O.err ? 'The ring wasn\'t sitting right for a reading. Snug it on your finger, rest your hand on something, and try again.'
+      : 'The ring couldn\'t get a blood oxygen reading. Snug it on your finger, rest your hand, and try again.', true);
     render(); send();
     if (wasLive && B.ready && !document.hidden) liveStart();
   }
@@ -550,7 +567,7 @@
     else if (ready && S.syncing) what = 'Reading the ring…';
     else if (ready && L.on && L.err) what = 'Snug the ring and hold still';
     else if (ready && L.on && fresh) what = 'Live';
-    else if (ready && L.on) what = 'Measuring…';
+    else if (ready && L.on) what = L.valueAt >= L.since ? 'Measuring…' : 'Measuring, about 15 seconds…';
     else if (ready && big) what = 'Last reading, ' + clockText(minuteOf(new Date(L.valueAt)));
     else if (ready) what = 'Connected';
     $('what').textContent = what;
