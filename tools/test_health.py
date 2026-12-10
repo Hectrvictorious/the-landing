@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Open the Health page in a real browser with a pretend ring (tools/mock_ring.js) and check that it works:
 it connects, passes every first-connection check, shows live heart rate, reads the logs and the night's sleep, draws
-the day, measures blood oxygen (a second way when the first gives nothing), turns on the ring's own blood oxygen
-checks, takes a name for the ring, changes the ring's setting, and what it would send to Claude passes the agent's
-own rule. Also checks a ring that doesn't speak the COLMI language, a ring that ends each live session early, a ring
+the day, measures blood oxygen (a second way when the first gives nothing), turns on the ring's own blood oxygen,
+HRV, stress and skin temperature checks and shows them, says when a night is off the ring's usual, takes a name for
+the ring, changes the ring's setting, and what it would send to Claude passes the agent's own rule (the newer numbers
+only once the morning run says it takes them). Also checks a ring that doesn't speak the COLMI language, a ring that ends each live session early, a ring
 with no large-data channel, a phone that isn't linked, and Health opened over The Landing's page in the app, where
 the ring stays connected after Health is closed. Screenshots go to the folder given with --shots (light and dark).
 
@@ -18,6 +19,9 @@ import landing_sync  # noqa: E402  (the agent's rule for what a tap may change)
 
 MOCK = (ROOT / 'tools' / 'mock_ring.js').read_text(encoding='utf-8')
 FAILS = []
+
+
+NOW_HALF = '(() => { const n = new Date(); return Math.floor((n.getHours() * 60 + n.getMinutes()) / 30); })()'
 
 
 def check(ok, what):
@@ -318,7 +322,30 @@ def main():
         page.locator('#days .drow').nth(1).click()
         check(page.is_visible('#sleepBox') and page.inner_text('#sleepH').startswith('Sleep, ') and page.inner_text('#sleepH').endswith(' night'), 'an earlier day shows its own night (' + page.inner_text('#sleepH') + ')')
         check('Blood oxygen' in page.inner_text('#stats'), "and the blood oxygen the ring checked by itself")
+        # HRV, stress and skin temperature, which the ring measures by itself once asked
+        st = page.evaluate('window.__ringState')
+        check(st['autoWrites'] == [[56, 1], [54, 1], [58, 1]], "turns on the ring's own HRV, stress and skin temperature checks the first time (" + str(st['autoWrites']) + ')')
+        check(page.is_checked('#hrvAuto') and page.is_checked('#stressAuto') and page.is_checked('#tempAuto'), 'and shows them on under The ring')
+        check(0 in st['hrvAsks'] and 1 in st['hrvAsks'] and st['stressAsks'] >= 1 and [0xbc, 0x25] in [x[:2] for x in st['bigAsks']], 'reads the HRV and stress logs and the skin temperature')
+        stats = page.inner_text('#stats')
+        check('HRV, overnight' in stats and 'ms' in stats, 'shows HRV overnight (' + stats.replace('\n', ' ') + ')')
+        check('Calories' in stats and 'kcal' in stats, 'and calories')
+        skin = page.locator('.stat', has_text='Skin, overnight')
+        check(skin.count() == 1 and 85 < float(skin.locator('b').inner_text().split()[0]) < 100, 'and skin temperature overnight, in Fahrenheit (' + (skin.inner_text().replace('\n', ' ') if skin.count() else '') + ')')
+        head = page.text_content('#dayHead')
+        check('HRV' in head and 'Skin' in head, 'the day as a table has HRV and skin temperature (' + head + ')')
+        check('HRV ' in page.locator('#days .drow').nth(1).inner_text() and 'skin ' in page.locator('#days .drow').nth(1).inner_text(), 'and the week list gives each day\'s HRV and skin temperature')
+        check(not any(k in doc for k in ('hrv', 'stress', 'temp', 'sleep')), "they stay on the phone while the morning run doesn't take them")
+        check('stay on this phone until the morning run is ready' in page.inner_text('#claudeNote'), 'and the Claude section says so')
         page.locator('#days .drow').nth(0).click()
+        # the ring keeps stress for today only, up to the last half hour
+        half = page.evaluate(NOW_HALF)
+        stats = page.inner_text('#stats')
+        if half >= 2:
+            check('Stress, lower is calmer' in stats and 'of 100' in stats, "today shows stress, from the ring's log for today (" + stats.replace('\n', ' ') + ')')
+            check('Stress' in page.text_content('#dayHead'), 'and the day as a table has it')
+        else:
+            check(True, 'just after midnight the ring has no stress for today yet, so that check waits (half hour ' + str(half) + ')')
         # a name for the ring
         page.fill('#nick', 'Test Ring')
         page.click('#bNick')
@@ -330,6 +357,74 @@ def main():
         page.reload(); page.wait_for_function('() => !!window.LandingHealth')
         check(page.text_content('#ringName') == 'Test Ring', 'and it is kept on the phone')
         check(not errors, 'no errors with a COLMI Ring 2' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- the morning run takes the newer numbers ----------
+        ctx, page, errors = open_page(browser, base, {'name': 'COLMI Ring 2', 'ring2': True, 'ringFields': ['sleep', 'hrv', 'stress', 'temp']})
+        page.click('#bConnect')
+        page.wait_for_function("() => window.__sent.some(x => x.data.hrv)", timeout=30000)
+        hist = page.evaluate('window.LandingHealth.history()')
+        yday = sorted(hist['days'])[-2]
+        doc = page.evaluate('(d => window.LandingHealth.docFor(d))(' + json.dumps(yday) + ')')
+        check(doc.get('sleep', {}).get('asleep', 0) > 0 and doc['sleep']['start'] < 0, 'with meta/config.ringFields set, the night goes to Claude (' + json.dumps(doc.get('sleep')) + ')')
+        check(len(doc.get('hrv', [])) >= 20 and len(doc.get('temp', [])) >= 20, 'and the day\'s HRV and skin temperature, half hour by half hour')
+        today = sorted(hist['days'])[-1]
+        half = page.evaluate(NOW_HALF)
+        tdoc = page.evaluate('(d => window.LandingHealth.docFor(d))(' + json.dumps(today) + ')')
+        n = len((tdoc or {}).get('stress', []))
+        check(half - 1 <= n <= half, "and today's stress so far, which is all the ring keeps (" + str(n) + ' half hours, ' + str(half) + ' gone by)')
+        if n:
+            why = landing_sync.check_op({'id': 'testtesttest', 'ts': int(__import__('time').time() * 1000), 'w': 'set', 'p': 'ring/' + today, 'd': tdoc}, {})
+            check(why is None, 'and the agent would accept today too' + ('' if why is None else ' (refused: ' + why + ')'))
+        check(doc['temp'][0][0] == 0 and 30 < doc['temp'][0][1] < 40 and doc['hrv'][0][0] == 0, 'as [minute, value] pairs, skin in Celsius (' + str(doc['temp'][:2]) + ')')
+        why = landing_sync.check_op({'id': 'testtesttest', 'ts': int(__import__('time').time() * 1000), 'w': 'set', 'p': 'ring/' + yday, 'd': doc}, {})
+        check(why is None, 'and the agent would accept that day' + ('' if why is None else ' (refused: ' + why + ')'))
+        check('with sleep, HRV, stress and skin temperature' in page.inner_text('#claudeNote'), 'the Claude section says they go too')
+        check(not errors, 'no errors sending the newer numbers' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- a night off this ring's usual ----------
+        ctx, page, errors = open_page(browser, base, {})
+        seed = '''(n => {
+          const pad = x => String(x).padStart(2, '0'), ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+          const days = {};
+          for (let i = 0; i <= n; i++) {
+            const d = new Date(); d.setDate(d.getDate() - i); const off = i === 0;
+            days[ymd(d)] = { hr: { range: 5, v: Array.from({ length: 288 }, (_, k) => (k < 84 ? (off ? 66 : 58) : 72)) },
+              hrv: Array.from({ length: 48 }, (_, k) => (k < 14 ? (off ? 36 : 50) : 0)),
+              temp: Array.from({ length: 14 }, (_, k) => [k, off ? 34.8 : 34.0]),
+              o2h: off ? [[2, 86, 92], [3, 88, 93]] : [] };
+          }
+          localStorage.setItem('tl.ring', JSON.stringify({ v: 1, days: days, device: { id: 'x', name: 'COLMI Ring 2', ok: 1 } }));
+        })'''
+        page.evaluate(seed + '(10)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        check(page.is_visible('#lookBox') and page.inner_text('#lookH') == 'Your body may be fighting something', 'warmer skin, a higher resting heart rate and a lower HRV together: says the body may be fighting something')
+        look = page.inner_text('#lookBox')
+        check('1.4 °F warmer' in look and '8 beats above' in look and '28% below' in look, 'and by how much, against the usual (' + look.replace('\n', ' ') + ')')
+        check('a day or two before a cold' in look and "isn't a diagnosis" in look and 'doctor' in look, 'with what it can mean, that it is not a diagnosis, and when to ask a doctor')
+        check('under 90% in 2 hours' in look, 'and names blood oxygen under 90% for two hours')
+        check('About blood oxygen: a ring can read low when it sits loose' in look, 'with why a ring can read low, apart from the cold signs')
+        check(page.is_hidden('#learnNote'), 'with ten nights of history it no longer says it is learning')
+        check('vs usual' in page.locator('.stat', has_text='Skin, overnight').inner_text(), 'the skin temperature tile gives the change from the usual')
+        if a.shots:
+            page.screenshot(path=os.path.join(a.shots, 'health-look.png'), full_page=True)
+        page.evaluate(seed + '(2)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        check(page.is_visible('#learnNote') and '2 of 5 nights' in page.inner_text('#learnNote'), 'with two nights of history it says it is learning your usual (' + page.inner_text('#learnNote') + ')')
+        check('fighting something' not in (page.inner_text('#lookBox') if page.is_visible('#lookBox') else ''), 'and compares nothing yet')
+        check(not errors, 'no errors comparing nights' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+        # ---------- a ring with no temperature sensor and an older firmware with no HRV ----------
+        ctx, page, errors = open_page(browser, base, {'noTemp': True, 'noHrv': True})
+        page.click('#bConnect')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=25000)
+        page.wait_for_timeout(500)
+        check('no temperature sensor' in page.inner_text('#tempNote') and not page.is_enabled('#tempAuto'), 'a ring with no temperature sensor: says so under The ring')
+        check("didn't answer about HRV" in page.inner_text('#hrvNote'), 'a ring with no HRV: says so too')
+        st = page.evaluate('window.__ringState')
+        check(st['hrvAsks'] == [] and [0xbc, 0x25] not in [x[:2] for x in st['bigAsks']], 'and asks for no HRV log or skin temperature it does not have')
+        check('Skin' not in page.inner_text('#stats') and 'HRV' not in page.inner_text('#stats'), 'and shows no tiles for them')
+        check(not errors, 'no errors without temperature or HRV' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
         # ---------- a ring that measures blood oxygen only when asked the plain way ----------

@@ -20,6 +20,11 @@
    request, then one long answer that may arrive in several pieces. Its layout is the one Gadgetbridge reads, which
    the open-ring project (https://github.com/gabrielbsandim/open-ring) checked against a COLMI Ring 2 and the QRing app.
 
+   Heart rate variability (HRV) and stress come on the main channel, one reading every half hour, the way
+   Gadgetbridge reads them from these rings (HRV needs a recent firmware). Skin temperature comes over the large-data
+   channel, two readings an hour; Gadgetbridge has it only from the R05 and R09, so a ring without the sensor simply
+   doesn't answer, and the page says so.
+
    Nothing personal is in this file. */
 (function (root) {
   'use strict';
@@ -39,10 +44,11 @@
     ['Da Fit channel', '0000feea-0000-1000-8000-00805f9b34fb'],
     ['FEE7 channel', '0000fee7-0000-1000-8000-00805f9b34fb']
   ];
-  const CMD = { SET_TIME: 1, BATTERY: 3, BLINK: 16, HR_LOG: 21, HR_SETTINGS: 22, SPO2_SETTINGS: 44, PACKET_SIZE: 47, STEPS: 67, FIND: 80, LIVE: 105, LIVE_STOP: 106, NOTE: 115 };
+  const CMD = { SET_TIME: 1, BATTERY: 3, BLINK: 16, HR_LOG: 21, HR_SETTINGS: 22, SPO2_SETTINGS: 44, PACKET_SIZE: 47,
+    STRESS_SETTINGS: 54, STRESS_LOG: 55, HRV_SETTINGS: 56, HRV_LOG: 57, TEMP_SETTINGS: 58, STEPS: 67, FIND: 80, LIVE: 105, LIVE_STOP: 106, NOTE: 115 };
   const LIVE = { HEART_RATE: 1, SPO2: 3 };
   /* The large-data channel: requests go to WRITE, answers come back on NOTIFY. */
-  const BIG = { SERVICE: 'de5bf728-d711-4e47-af26-65e3012a5dc7', WRITE: 'de5bf72a-d711-4e47-af26-65e3012a5dc7', NOTIFY: 'de5bf729-d711-4e47-af26-65e3012a5dc7', SLEEP: 0x27, SPO2: 0x2a };
+  const BIG = { SERVICE: 'de5bf728-d711-4e47-af26-65e3012a5dc7', WRITE: 'de5bf72a-d711-4e47-af26-65e3012a5dc7', NOTIFY: 'de5bf729-d711-4e47-af26-65e3012a5dc7', TEMP: 0x25, SLEEP: 0x27, SPO2: 0x2a };
   /* Sleep stages, as the ring numbers them. */
   const STAGE = { LIGHT: 2, DEEP: 3, REM: 4, AWAKE: 5 };
   /* What the ring says on its own (messages that start with 115): */
@@ -93,6 +99,16 @@
     /* whether the ring measures blood oxygen by itself (mostly at night), and turning that on or off */
     spo2SettingsRead: () => packet(CMD.SPO2_SETTINGS, [1]),
     spo2SettingsWrite: on => packet(CMD.SPO2_SETTINGS, [2, on ? 1 : 0]),
+    /* the same for stress and HRV (read 1, write 2), and for skin temperature, whose messages carry a 3 first */
+    stressSettingsRead: () => packet(CMD.STRESS_SETTINGS, [1]),
+    stressSettingsWrite: on => packet(CMD.STRESS_SETTINGS, [2, on ? 1 : 0]),
+    hrvSettingsRead: () => packet(CMD.HRV_SETTINGS, [1]),
+    hrvSettingsWrite: on => packet(CMD.HRV_SETTINGS, [2, on ? 1 : 0]),
+    tempSettingsRead: () => packet(CMD.TEMP_SETTINGS, [3, 1]),
+    tempSettingsWrite: on => packet(CMD.TEMP_SETTINGS, [3, 2, on ? 1 : 0]),
+    /* today's stress log; the HRV log of a day, 0 for today (the number of days ago, four bytes, low first) */
+    stressLog: () => packet(CMD.STRESS_LOG),
+    hrvLog: daysAgo => packet(CMD.HRV_LOG, [daysAgo & 255, 0, 0, 0]),
     /* a request on the large-data channel: seven bytes, not sixteen, as Gadgetbridge sends it */
     bigData: type => new Uint8Array([0xbc, type & 255, 0x01, 0x00, 0xff, 0x00, 0xff])
   };
@@ -105,6 +121,10 @@
     live: p => ({ kind: p[1], error: p[2], value: p[3] }),
     hrSettings: p => ({ enabled: p[2] === 1 ? true : p[2] === 2 ? false : null, minutes: p[3] }),
     spo2Settings: p => ({ enabled: p[2] === 1 }),
+    stressSettings: p => ({ enabled: p[2] === 1 }),
+    hrvSettings: p => ({ enabled: p[2] === 1 }),
+    /* the ring answers with a 3 first, then what was asked, then on or off */
+    tempSettings: p => (p[1] === 3 ? { enabled: p[3] === 1 } : null),
     /* something the ring says without being asked: new readings are ready, its battery, or the day's running totals */
     note(p) {
       const kind = p[1];
@@ -162,6 +182,26 @@
         return r.index >= r.count - 1 ? { done: true, rows: rows } : null;
       },
       partial: () => ({ done: true, rows: rows, partial: true })
+    };
+  }
+
+  /* A day of stress or HRV comes as five messages, numbered 0 to 4, one reading every half hour from midnight:
+     message 0 says the log is coming, message 1 carries the first twelve readings (bytes 3 to 14), and each one after
+     it thirteen more (bytes 2 to 14). 255 instead of a number means there is no log. A reading of 0 means none was
+     taken then. "values" has 48 places, one per half hour. */
+  function halfHourReader() {
+    const values = new Array(48).fill(0);
+    let any = false;
+    return {
+      feed(p) {
+        const n = p[1];
+        if (n === 255) return { done: true, none: true, values: values };
+        if (n === 0) return null;
+        const from = n === 1 ? 3 : 2, at = n === 1 ? 0 : 12 + (n - 2) * 13;
+        for (let i = from; i < 15; i++) { const slot = at + i - from; if (slot < 48) { values[slot] = p[i]; if (p[i]) any = true; } }
+        return n >= 4 ? { done: true, values: values, any: any } : null;
+      },
+      partial: () => (any ? { done: true, values: values, any: true, partial: true } : null)
     };
   }
 
@@ -227,7 +267,29 @@
     return out;
   }
 
-  const api = { SERVICE, WRITE, NOTIFY, OTHER_SERVICES, CMD, LIVE, NOTE, BIG, STAGE, packet, checksumOk, bcd, unbcd, u32, be24, hex, clock, fromClock, build, read, hrLogReader, stepsReader, bigReader, sleepNights, oxygenDays };
+  /* Skin temperature the ring measured by itself, laid out like the blood oxygen log: for each day, how many days ago,
+     then 24 pairs, the readings on the hour and at half past. A reading r is r / 10 + 20 degrees Celsius; 0 means none.
+     Each day comes back as [half hour (0 to 47), degrees Celsius] pairs, readings outside 25 to 42 left out. */
+  function tempDays(p) {
+    const out = [];
+    if (!p || p.length < 7 || p[0] !== 0xbc || p[1] !== BIG.TEMP) return out;
+    const len = u16(p, 2);
+    if (len < 49) return out;                    // not even one whole day: no log (Gadgetbridge expects 50 or more)
+    let i = 6, ago = -1;
+    while (ago !== 0 && i - 6 < len && i < p.length) {
+      ago = p[i]; i++;
+      const halves = [];
+      for (let h = 0; h < 24 && i + 1 < p.length; h++) {
+        [p[i], p[i + 1]].forEach((r, k) => { const c = Math.round((r / 10 + 20) * 10) / 10; if (r && c >= 25 && c <= 42) halves.push([h * 2 + k, c]); });
+        i += 2;
+        if (i - 6 >= len) break;
+      }
+      out.push({ ago: ago, halves: halves });
+    }
+    return out;
+  }
+
+  const api = { SERVICE, WRITE, NOTIFY, OTHER_SERVICES, CMD, LIVE, NOTE, BIG, STAGE, packet, checksumOk, bcd, unbcd, u32, be24, hex, clock, fromClock, build, read, hrLogReader, stepsReader, halfHourReader, bigReader, sleepNights, oxygenDays, tempDays };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Ring = api;
 })(typeof self !== 'undefined' ? self : this);

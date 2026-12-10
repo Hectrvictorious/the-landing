@@ -11,6 +11,10 @@
      o2Never         blood oxygen never gives a number, only zeros
      noBig           no large-data channel (no sleep, no blood oxygen log)
      o2On            the ring already checks blood oxygen by itself (otherwise it says it doesn't)
+     allOn           the ring already checks HRV, stress and skin temperature by itself (otherwise it says it doesn't)
+     noTemp          the ring has no temperature sensor: it says no to the temperature setting and log
+     noHrv           the ring's firmware has no HRV: it says no to the HRV setting and log
+     ringFields      what The Landing's morning run takes besides the old fields (meta/config.ringFields), e.g. ['hrv']
      unlinked        the phone isn't linked to The Landing (Health should stay locked)
      remembered      Chrome already knows this ring (getDevices finds it)
      watch           Chrome's experimental web features are on (watchAdvertisements works)
@@ -29,7 +33,8 @@
   const bcd = n => ((Math.floor(n / 10) % 10) << 4) | (n % 10);
   const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
   const log = window.__ringLog = [];
-  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, o2: !!MODE.o2On, o2Writes: [], bigAsks: [], clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [] };
+  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, o2: !!MODE.o2On, o2Writes: [], bigAsks: [], clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [],
+    hrv: !!MODE.allOn, stress: !!MODE.allOn, temp: !!MODE.allOn, autoWrites: [], hrvAsks: [], stressAsks: 0 };
 
   /* a made-up day: asleep until 6:30, a walk at 7:30, ordinary the rest; nothing logged after "now" today */
   const dayStartLocal = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - off); return d; };
@@ -81,6 +86,36 @@
     return new Uint8Array([0xbc, 0x2a, body.length & 255, body.length >> 8, 0x56, 0x78].concat(body));
   }
 
+  /* stress and HRV, one reading every half hour from midnight; nothing yet for later today. Stress is low at night,
+     middling by day, with a busy hour at 2 PM; HRV is higher at night. */
+  const nowHalf = () => { const n = new Date(); return Math.floor((n.getHours() * 60 + n.getMinutes()) / 30); };
+  function halfValues(kind, off) {
+    const v = [];
+    for (let i = 0; i < 48; i++) {
+      if (off === 0 && i >= nowHalf()) { v.push(0); continue; }
+      if (kind === 'stress') v.push(i < 14 ? 18 + (i % 5) : i === 28 || i === 29 ? 72 : 38 + (i % 9));
+      else v.push(i < 14 ? 52 + (i % 6) - off : 34 + (i % 7));
+    }
+    return v;
+  }
+  function sendHalves(cmd, v) {
+    send(pk(cmd, [0, 5, 30]));
+    send(pk(cmd, [1, 30].concat(v.slice(0, 12))));
+    for (let n = 2; n <= 4; n++) send(pk(cmd, [n].concat(v.slice(12 + (n - 2) * 13, 12 + (n - 1) * 13))));
+  }
+  /* skin temperature, on the hour and at half past: about 34 °C at night and 33 by day (r = (°C - 20) * 10) */
+  function tempPacket() {
+    const body = [];
+    [1, 0].forEach(ago => {
+      body.push(ago);
+      for (let h = 0; h < 24; h++) for (let k = 0; k < 2; k++) {
+        const half = h * 2 + k;
+        body.push(ago === 0 && half >= nowHalf() ? 0 : h < 7 ? 140 + (half % 3) : 130 + (half % 4));
+      }
+    });
+    return new Uint8Array([0xbc, 0x25, body.length & 255, body.length >> 8, 0x9a, 0xbc].concat(body));
+  }
+
   /* ---------- the Bluetooth objects ---------- */
   class Char extends EventTarget {
     constructor(uuid, props, text) { super(); this.uuid = uuid; this.properties = props; this.value = null; this.text = text; }
@@ -102,7 +137,7 @@
     log.push('big out ' + Array.from(u, b => b.toString(16).padStart(2, '0')).join(' '));
     state.bigAsks.push(Array.from(u));
     await wait(3);
-    const whole = u[0] === 0xbc && u[1] === 0x27 ? sleepPacket() : u[0] === 0xbc && u[1] === 0x2a ? oxygenPacket() : null;
+    const whole = u[0] === 0xbc && u[1] === 0x27 ? sleepPacket() : u[0] === 0xbc && u[1] === 0x2a ? oxygenPacket() : u[0] === 0xbc && u[1] === 0x25 && !MODE.noTemp ? tempPacket() : null;
     if (!whole) return;
     for (let i = 0; i < whole.length; i += 20) {
       const piece = whole.slice(i, i + 20);
@@ -189,6 +224,24 @@
           if (p[1] === 1) send(pk(44, [1, state.o2 ? 1 : 0]));
           else { state.o2 = p[2] === 1; state.o2Writes.push(p[2]); send(pk(44, [2, p[2]])); }
           break;
+        case 54: case 56:
+          if (p[0] === 56 && MODE.noHrv) { send(pk(p[0] | 128)); break; }
+          if (p[1] === 1) send(pk(p[0], [1, state[p[0] === 54 ? 'stress' : 'hrv'] ? 1 : 0]));
+          else { state[p[0] === 54 ? 'stress' : 'hrv'] = p[2] === 1; state.autoWrites.push([p[0], p[2]]); send(pk(p[0], [2, p[2]])); }
+          break;
+        case 58:
+          if (MODE.noTemp || p[1] !== 3) { send(pk(58 | 128)); break; }
+          if (p[2] === 1) send(pk(58, [3, 1, state.temp ? 1 : 0]));
+          else { state.temp = p[3] === 1; state.autoWrites.push([58, p[3]]); send(pk(58, [3, 2, p[3]])); }
+          break;
+        case 55: state.stressAsks++; sendHalves(55, halfValues('stress', 0)); break;
+        case 57: {
+          if (MODE.noHrv) { send(pk(57 | 128)); break; }
+          const off = u32(p, 1); state.hrvAsks.push(off);
+          if (off > 6) { send(pk(57, [255])); break; }
+          sendHalves(57, halfValues('hrv', off));
+          break;
+        }
         case 105: startLive(p[1], p[2]); break;
         case 106: state.stops++; clearInterval(live.timer); live.kind = 0; send(pk(106)); break;
         case 80: state.finds++; send(pk(80, [0x55, 0xaa])); break;
@@ -243,7 +296,10 @@
 
   /* the page's database, standing in for The Landing's sealed channel */
   const sent = window.__sent = [];
-  const fakeDb = { doc: path => ({ set: async d => { sent.push({ path: path, data: JSON.parse(JSON.stringify(d)) }); } }) };
+  const fakeDb = { doc: path => ({
+    set: async d => { sent.push({ path: path, data: JSON.parse(JSON.stringify(d)) }); },
+    get: async () => { const v = path === 'meta/config' && MODE.ringFields ? { ringFields: MODE.ringFields } : undefined; return { exists: v !== undefined, data: () => v }; }
+  }) };
   let real = null;
   Object.defineProperty(window, 'claude', {
     configurable: true,
