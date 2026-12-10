@@ -8,7 +8,7 @@
 <meta name="description" content="One page for the day: the one thing, today, every part of life, and what's coming.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261210T114957">
+<meta name="landing-build" content="20261210T140444">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -43,6 +43,7 @@
   --warn: #a8650a;
   --bad: #b3261e;
   --quiet: #8a96a0;
+  --s1: #257de0;          /* the ring's numbers, the same blue as the Health page's charts */
   --shadow: 0 10px 28px rgba(22, 36, 47, .10);
   --font-display: "Barlow Semi Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
   --font-body: "Lora", Georgia, "Times New Roman", serif;
@@ -53,14 +54,14 @@
   :root:not([data-theme="light"]) {
     --bg: #0e171b; --surface: #152229; --surface-2: #1c2c34; --ink: #ebeff0; --ink-2: #c4d0d4; --muted: #93a4ab; --line: #2a3a42;
     --spruce: #17382f; --spruce-ink: #eef3ee; --accent: #ff6b64; --accent-ink: #1a0b0b; --accent-soft: #3a2021;
-    --good: #5fc082; --warn: #f0b24c; --bad: #ff8a80; --quiet: #6f808a; --shadow: 0 10px 28px rgba(0, 0, 0, .35); --pick: #7fd09b; --pick-ink: #0e171b;
+    --good: #5fc082; --warn: #f0b24c; --bad: #ff8a80; --quiet: #6f808a; --shadow: 0 10px 28px rgba(0, 0, 0, .35); --pick: #7fd09b; --pick-ink: #0e171b; --s1: #338ced;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0e171b; --surface: #152229; --surface-2: #1c2c34; --ink: #ebeff0; --ink-2: #c4d0d4; --muted: #93a4ab; --line: #2a3a42;
   --spruce: #17382f; --spruce-ink: #eef3ee; --accent: #ff6b64; --accent-ink: #1a0b0b; --accent-soft: #3a2021;
-  --good: #5fc082; --warn: #f0b24c; --bad: #ff8a80; --quiet: #6f808a; --shadow: 0 10px 28px rgba(0, 0, 0, .35); --pick: #7fd09b; --pick-ink: #0e171b;
+  --good: #5fc082; --warn: #f0b24c; --bad: #ff8a80; --quiet: #6f808a; --shadow: 0 10px 28px rgba(0, 0, 0, .35); --pick: #7fd09b; --pick-ink: #0e171b; --s1: #338ced;
   color-scheme: dark;
 }
 
@@ -356,6 +357,34 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .hlayer iframe { border: 0; width: 100%; height: 100%; display: block; background: var(--bg); }
 html.hl-open, html.hl-open body { overflow: hidden; }
 .ringmini { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+/* the Health card's week (page.js): a plain sentence, then each number with its last seven days and his usual */
+.hw-head { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 21px; line-height: 1.25; color: var(--ink); }
+.hw-idea { margin: -6px 0 0; font-family: var(--font-ui); font-size: 15px; color: var(--ink-2); }
+.hw-look { background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--ink-2); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-family: var(--font-ui); font-size: 15px; color: var(--ink-2); }
+.hw-look p, .hw-look ul { margin: 0; } .hw-look ul { padding-left: 20px; list-style: disc; display: flex; flex-direction: column; gap: 4px; }
+.hw-look-h { font-family: var(--font-display); font-weight: 600; font-size: 17px; color: var(--ink); }
+.hw { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 14px; row-gap: 14px; align-items: center; }
+.hw-k { display: flex; flex-direction: column; min-width: 0; }
+.hw-n { font-family: var(--font-ui); font-size: 13px; color: var(--muted); }
+.hw-v { font-family: var(--font-display); font-weight: 600; font-size: 23px; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hw-v small { font-family: var(--font-ui); font-weight: 400; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.hw-s { font-family: var(--font-ui); font-size: 12px; color: var(--muted); }
+.hw-u { display: inline-block; width: 12px; border-top: 2px dashed var(--muted); vertical-align: middle; margin: 0 4px 2px 0; }
+.hw-c svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hw-sel { fill: var(--surface-2); }
+.hw-usual { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.hw-bar { fill: var(--s1); }
+.hw-none { fill: var(--line); }
+.hw-line { fill: none; stroke: var(--s1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.hw-dot { fill: var(--s1); stroke: var(--surface); stroke-width: 2; }
+.hw-hit { fill: transparent; cursor: pointer; }
+.hw-days { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: -10px; }
+.hw-days button { background: none; border: 0; padding: 4px 0; min-height: 34px; font-family: var(--font-ui); font-size: 12px; color: var(--muted); cursor: pointer; }
+.hw-days button[aria-pressed="true"] { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.hw-day { margin: 0; font-family: var(--font-ui); font-size: 15px; color: var(--ink-2); }
+.hw-day b { color: var(--ink); }
+.hw-list summary { font-family: var(--font-ui); font-size: 14px; color: var(--ink-2); cursor: pointer; min-height: 32px; }
+.hw-list p { margin: 4px 0 0; font-family: var(--font-ui); font-size: 14px; color: var(--ink-2); }
 
 /* Tab bar */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 20; }

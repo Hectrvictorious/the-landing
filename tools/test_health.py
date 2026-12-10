@@ -5,8 +5,9 @@ the day, measures blood oxygen (a second way when the first gives nothing), turn
 HRV, stress and skin temperature checks and shows them, says when a night is off the ring's usual, takes a name for
 the ring, changes the ring's setting, and what it would send to Claude passes the agent's own rule (the newer numbers
 only once the morning run says it takes them). Also checks a ring that doesn't speak the COLMI language, a ring that ends each live session early, a ring
-with no large-data channel, a phone that isn't linked, and Health opened over The Landing's page in the app, where
-the ring stays connected after Health is closed. Screenshots go to the folder given with --shots (light and dark).
+with no large-data channel, a phone that isn't linked, Health opened over The Landing's page in the app, where
+the ring stays connected after Health is closed, the Health card's week (how the last days compare with the usual, a
+chart for each number, a tap on a day), and Health reading the ring quietly as the app opens. Screenshots go to the folder given with --shots (light and dark).
 
 Needs: pip install playwright, and Chrome or Chromium. Run: python3 tools/test_health.py [--shots DIR]"""
 import argparse, functools, http.server, json, os, pathlib, shutil, socketserver, sys, threading
@@ -98,7 +99,8 @@ def main_card(browser, base):
         card = page.locator('#ciRg').locator('xpath=..')
         text = card.inner_text() if card.count() else ''
         if inside:
-            check('Today: resting 57' in text and 'Yesterday: resting 59' in text and '9,050 steps' in text, 'the Health card ' + where + ' lists the days the phone sent')
+            full = card.text_content() if card.count() else ''
+            check('Today: resting 57' in text and 'Yesterday: resting 59' in full and '9,050 steps' in full, 'the Health card ' + where + ' shows the days the phone sent (' + text.replace('\n', ' ')[:90] + ')')
             check(page.locator('[data-act="openhealth"]').count() == 0, 'no Open Health button ' + where + ' (no Bluetooth there)')
         else:
             check('Today: resting 58 · 52–131 bpm · 4,210 steps · 2.1 mi' in text, 'the Health card ' + where + ' shows today from this phone (' + text.replace('\n', ' ')[:90] + ')')
@@ -160,6 +162,122 @@ def over_the_page(browser, base, shots=''):
     check(True, "the phone's back gesture closes Health")
     check(page.is_visible('#view-checkin'), 'and leaves The Landing where it was')
     check(not errors, 'no errors with Health over the page' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+    ctx.close()
+
+
+def week_card(browser, base, shots=''):
+    """The Health card's week, before Health is opened: a plain sentence on how the last three days compare with his
+    usual, a chart of the last seven days for each number with the usual drawn in, a tap on a day for that day's
+    numbers, and what Health found worth a look about last night. Inside Claude, the same from the days sent."""
+    import datetime
+    docs, edition, _, key, today = landing_seed()
+    t = datetime.date.fromisoformat(today)
+    ago = lambda i: (t - datetime.timedelta(days=i)).isoformat()
+
+    def history(n, short_sleep=False, look=None):
+        days = {}
+        for i in range(n):
+            s = {'rest': 58, 'low': 52, 'high': 130, 'steps': 2500 if i == 0 else 8000, 'meters': 6000, 'slept': 330 if short_sleep and i < 3 else 420, 'hrv': 45}
+            days[ago(i)] = {'sum': s}
+        r = {'v': 1, 'days': days, 'device': {'name': 'COLMI Ring 2', 'synced': 1765300000000}}
+        if look: r['look'] = look
+        return r
+
+    def open_card(ring, ed=None, inside=False, scheme='light'):
+        ctx = browser.new_context(viewport={'width': 412, 'height': 915}, device_scale_factor=2, color_scheme=scheme)
+        ctx.add_init_script(seed_script(key, ed or edition, ring) + ('Object.defineProperty(window, "LandingApp", { configurable: true, get() { return undefined; }, set(v) {} });' if inside else ''))
+        page = ctx.new_page(); errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(base + 'index.html#checkin')
+        page.wait_for_selector('#ciRg', timeout=10000)
+        return ctx, page, errors
+
+    card = lambda page: page.locator('#ciRg').locator('xpath=..')
+    ctx, page, errors = open_card(history(16, short_sleep=True))
+    c = card(page)
+    check(c.locator('.hw-head').inner_text() == 'Lately: less sleep than usual.', 'three short nights: the card says less sleep than usual (' + c.locator('.hw-head').inner_text() + ')')
+    check(c.locator('.hw-idea').inner_text() == 'An earlier night tonight would help most.', 'with one small idea')
+    check(c.locator('.hw-c svg').count() == 4, 'a week chart each for sleep, resting heart rate, steps and HRV')
+    check(c.locator('.hw-c').first.locator('.hw-bar').count() == 7 and c.locator('.hw-usual').count() == 4, 'seven days of sleep, and the usual drawn on every chart')
+    txt = c.inner_text()
+    check('5 h 30 m last night' in txt and 'usual 7 h 00 m' in txt and '2,500 today so far' in txt, 'the newest number beside each, and the usual (' + txt.replace('\n', ' ')[:120] + ')')
+    check(c.locator('.hw-day').inner_text().startswith('Today: slept 5 h 30 m · resting 58'), "today's numbers under the charts")
+    c.locator('.hw-days button[data-id="' + ago(5) + '"]').click()
+    page.wait_for_function('d => /slept 7 h 00 m/.test(document.querySelector(".hw-day").textContent) && document.querySelector(\'.hw-days button[data-id="\' + d + \'"]\').getAttribute("aria-pressed") === "true"', arg=ago(5), timeout=3000)
+    check(True, 'a tap on a day shows that day')
+    c.locator('.hw-c').nth(2).locator('.hw-hit[data-id="' + ago(2) + '"]').click(force=True)
+    page.wait_for_function('() => /slept 5 h 30 m/.test(document.querySelector(".hw-day").textContent)', timeout=3000)
+    check(True, 'and so does a tap on a chart')
+    c.locator('.hw-days button[data-id="' + ago(2) + '"]').click()
+    page.wait_for_function('() => document.querySelector(".hw-day").textContent.indexOf("Today:") === 0', timeout=3000)
+    check(True, 'a second tap goes back to today')
+    if shots: c.screenshot(path=os.path.join(shots, 'card-week.png'))
+    check(not errors, 'no errors drawing the week' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+    ctx.close()
+
+    ctx, page, errors = open_card(history(16), scheme='dark')
+    check(card(page).locator('.hw-head').inner_text() == 'A steady stretch: sleep, resting heart rate, steps and HRV all near your usual.', 'an ordinary stretch: says so, in one line')
+    check(card(page).locator('.hw-idea').count() == 0, 'with no idea to add')
+    if shots: card(page).screenshot(path=os.path.join(shots, 'card-week-dark.png'))
+    ctx.close()
+
+    look = {'day': today, 'h': 'Worth a look', 'items': ['Your resting heart rate was 6 beats above your usual.'], 'note': 'One change on its own is usually a short night, a late meal, a drink or a hard workout. Worth watching, not worrying about.', 'warn': '', 'learning': 14}
+    ctx, page, errors = open_card(history(16, look=look))
+    c = card(page)
+    check(c.locator('.hw-look').count() == 1 and 'Worth a look' in c.locator('.hw-look').inner_text() and '6 beats above your usual' in c.locator('.hw-look').inner_text(), "what Health found about last night shows on the card")
+    check(c.locator('.hw-head').count() == 0, 'and leads, instead of "a steady stretch"')
+    ctx.close()
+    ctx, page, errors = open_card(history(16, look=dict(look, day=ago(1))))
+    check(card(page).locator('.hw-look').count() == 0, "an older night's heads-up stays off the card")
+    ctx.close()
+
+    ctx, page, errors = open_card(history(3))
+    head = card(page).locator('.hw-head').inner_text()
+    check(head == 'So far: 7 h 00 m of sleep a night, resting heart rate 58 bpm and 8,000 steps a day.', 'with three days of history: the days so far, on average (' + head + ')')
+    check('After about a week' in card(page).locator('.hw-idea').inner_text() and card(page).locator('.hw-usual').count() == 0, 'and when it starts comparing; no usual drawn yet')
+    ctx.close()
+
+    # inside Claude: the days the phone sent
+    sent = dict(edition, docs=dict(edition['docs']))
+    for i in range(16):
+        sent['docs']['ring/' + ago(i)] = {'day': ago(i), 'by': 'ring', 'rest': 58, 'low': 52, 'high': 130, 'steps': 8000, 'meters': 6000,
+                                          'sleep': {'start': -60, 'end': 360 if i < 3 else 420, 'asleep': 330 if i < 3 else 420, 'deep': 60, 'light': 200, 'rem': 70, 'awake': 10}}
+    ctx, page, errors = open_card({'v': 1, 'days': {}}, ed=sent, inside=True)
+    page.wait_for_function('() => !!document.querySelector("#ciRg + .card .hw-head")', timeout=10000)
+    c = card(page)
+    check(c.locator('.hw-head').inner_text() == 'Lately: less sleep than usual.' and c.locator('.hw-c svg').count() == 3, 'inside Claude, the same sentence and charts from the days the phone sent (' + c.locator('.hw-head').inner_text() + ')')
+    check(not errors, 'no errors with the week inside Claude' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+    ctx.close()
+
+
+def quiet_read(browser, base):
+    """With a ring Chrome already knows, Health starts out of sight as the app opens and reads the ring quietly: no
+    live reading, no chooser. The card then shows the numbers before Health is opened, and opening Health goes live
+    with no pick."""
+    docs, edition, ring, key, today = landing_seed()
+    ctx = browser.new_context(viewport={'width': 412, 'height': 915})
+    # the page itself needs Chrome's lookups to start Health out of sight (the frame gets the whole pretend ring)
+    top = 'if (window.top === window) Object.defineProperty(navigator, "bluetooth", { configurable: true, value: { getDevices: async () => [], requestDevice: async () => { throw new Error("not here"); } } });'
+    ctx.add_init_script(seed_script(key, edition, {'v': 1, 'days': {}, 'device': {'id': 'mock-ring-1', 'name': 'COLMI Ring 2'}}) + top +
+                        'if (window.top !== window) { window.__MOCK_RING__ = { name: "COLMI Ring 2", ring2: true, remembered: true, watch: true };\n' + MOCK + '\n}')
+    page = ctx.new_page(); errors = []
+    page.on('console', lambda m: m.type == 'error' and '127.0.0.1:9/' not in m.text and 'status of 404' not in m.text and errors.append(m.text))
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.goto(base + 'index.html#checkin')
+    page.wait_for_selector('.hlayer iframe', state='attached', timeout=10000)
+    check(page.is_hidden('.hlayer'), 'with a ring Chrome knows, Health starts out of sight as the app opens')
+    fr = lambda: next(f for f in page.frames if f.url.endswith('/health.html'))
+    page.wait_for_function('() => { const f = document.querySelector(".hlayer iframe"); const h = f && f.contentWindow && f.contentWindow.LandingHealth; return !!(h && h.state().state === "ready"); }', timeout=40000)
+    check(True, 'and connects to the ring by itself')
+    page.wait_for_function("() => /From COLMI Ring 2, read/.test(document.getElementById('view-checkin').textContent)", timeout=30000)
+    text = page.locator('#ciRg').locator('xpath=..').inner_text()
+    check('Today:' in text and 'steps' in text, "the card shows the ring's numbers before Health is opened (" + text.replace('\n', ' ')[:100] + ')')
+    check(fr().evaluate('window.__btRequests.length') == 0, "without Chrome's list")
+    check(fr().evaluate('window.__ringState.starts') == 0 and fr().evaluate('window.LandingHealth.state().away'), 'and with no live reading while Health is out of sight')
+    page.click('#view-checkin [data-act="openhealth"]')
+    fr().wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=30000)
+    check(fr().evaluate('window.__btRequests.length') == 0, 'opening Health then goes live, with no pick')
+    check(not errors, 'no errors reading the ring quietly' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
     ctx.close()
 
 
@@ -405,12 +523,21 @@ def main():
         check('under 90% in 2 hours' in look, 'and names blood oxygen under 90% for two hours')
         check('About blood oxygen: a ring can read low when it sits loose' in look, 'with why a ring can read low, apart from the cold signs')
         check(page.is_hidden('#learnNote'), 'with ten nights of history it no longer says it is learning')
+        page.wait_for_function("() => { const h = JSON.parse(localStorage.getItem('tl.ring') || '{}'); return !!(h.look && h.look.items); }", timeout=5000)
+        kept = page.evaluate("JSON.parse(localStorage.getItem('tl.ring'))")
+        lk = kept.get('look') or {}
+        check(lk.get('h') == 'Your body may be fighting something' and len(lk.get('items', [])) == 4 and 'a day or two before a cold' in lk.get('note', '') and lk.get('warn', '').startswith('About blood oxygen'),
+              "and keeps the same words for The Landing's Health card (" + json.dumps(lk)[:120] + ')')
+        check(sum(1 for d in kept['days'].values() if d.get('sum')) == 11, "with a summary of every day kept, for the card's usual")
         check('vs usual' in page.locator('.stat', has_text='Skin, overnight').inner_text(), 'the skin temperature tile gives the change from the usual')
         if a.shots:
             page.screenshot(path=os.path.join(a.shots, 'health-look.png'), full_page=True)
         page.evaluate(seed + '(2)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
         check(page.is_visible('#learnNote') and '2 of 5 nights' in page.inner_text('#learnNote'), 'with two nights of history it says it is learning your usual (' + page.inner_text('#learnNote') + ')')
         check('fighting something' not in (page.inner_text('#lookBox') if page.is_visible('#lookBox') else ''), 'and compares nothing yet')
+        page.wait_for_function("() => Object.values(JSON.parse(localStorage.getItem('tl.ring') || '{}').days || {}).some(d => d.sum)", timeout=5000)
+        lk = page.evaluate("JSON.parse(localStorage.getItem('tl.ring')).look") or {}
+        check(lk.get('h') == 'Worth a look' and len(lk.get('items', [])) == 1 and lk['items'][0].startswith('Blood oxygen dipped'), 'and keeps only the blood oxygen line for the card, which needs no usual (' + json.dumps(lk)[:100] + ')')
         check(not errors, 'no errors comparing nights' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
@@ -579,6 +706,8 @@ def main():
         # ---------- The Landing's own Health card, and Health over the page ----------
         main_card(browser, base)
         over_the_page(browser, base)
+        week_card(browser, base, a.shots)
+        quiet_read(browser, base)
         browser.close()
     httpd.shutdown()
     print(('%d problems' % len(FAILS)) if FAILS else 'all Health checks passed')
