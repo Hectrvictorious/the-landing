@@ -5,7 +5,7 @@
    data/sync.json (the sealed copy of the latest edition) is network-first with a cached fallback. The newest edition
    itself comes straight from GitHub (see app.js) and isn't handled here: the device keeps it once it has arrived.
    The app has two pages: the main one and Health (health.html). Opening either works with no signal. */
-const BUILD = '20261210T032402';
+const BUILD = '20261210T114957';
 const VERSION = 'landing-' + BUILD;
 const SHELL = ['./', './index.html', './app.js', './page.js', './health.html', './health.js', './ring.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 const PAGES = { 'health.html': './health.html' };   // every other address in the app opens the main page

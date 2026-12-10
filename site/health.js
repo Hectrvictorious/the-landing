@@ -277,9 +277,10 @@
     H.device.name = dev.name || H.device.name || '';
     save();
   }
-  /* A ring this phone has met before can be reached without the chooser, where Chrome allows it: Chrome looks rings up
-     again (getDevices) only with its Experimental Web Platform features on, and keeps them from one opening to the
-     next only with its new permissions backend for Web Bluetooth on too. */
+  /* A ring this phone has met before can be reached without the chooser, where Chrome allows it: it keeps rings from
+     one opening to the next, and looks them up again (getDevices) and watches for them (watchAdvertisements), only
+     with its test setting "Use the new permissions backend for Web Bluetooth" Enabled; its Default is off. Experimental
+     Web Platform features alone gives the lookups but keeps nothing. */
   const canLookUp = () => hasBt() && typeof navigator.bluetooth.getDevices === 'function';
   async function remembered() {
     if (!canLookUp() || !(H.device.id || H.device.name)) return null;
@@ -1050,8 +1051,8 @@
     const kept = S.kept || (canLookUp() ? 'no' : 'off');
     const lost = kept !== 'yes' && kept !== 'off' && !!H.keep.lost;
     $('autoNote').textContent = kept === 'yes' ? (canWatch() ? 'Chrome remembers your ring: while The Landing is open, Health connects whenever the ring is in range.' : 'Chrome remembers your ring: Health connects by itself when it opens.')
-      : lost ? 'Chrome isn\'t keeping your ring from one opening to the next (' + H.keep.lost + (H.keep.lost === 1 ? ' time' : ' times') + ' so far), so it asks once each time you open the app. The second setting below is the one that makes Chrome keep it.'
-      : kept === 'picked' ? 'Picked. With Chrome\'s two test settings on, Health finds it by itself from the next time on.'
+      : lost ? 'Chrome isn\'t keeping your ring from one opening to the next (' + H.keep.lost + (H.keep.lost === 1 ? ' time' : ' times') + ' so far), so it asks once each time you open the app. The setting below is the one that makes Chrome keep it.'
+      : kept === 'picked' ? 'Picked. With Chrome\'s setting for keeping rings on, Health finds it by itself from the next time on.'
       : kept === 'no' ? 'Pick your ring once more and Chrome keeps it from then on.'
       : EMBED ? 'Stays connected while The Landing is open, so Chrome asks you to pick the ring once each time you open the app, not each time you open Health.'
       : 'Chrome asks you to pick the ring each time this page opens. Open Health from The Landing (Check in, then Health) and it stays connected while the app is open.';
@@ -1398,8 +1399,8 @@
       const lost = S.kept === 'no' && H.keep.at && !(H.keep.lostAt > H.keep.at);
       if (lost) { H.keep.lost = (H.keep.lost || 0) + 1; H.keep.lostAt = Date.now(); save(); }
       say(S.kept === 'off' ? 'Tap Connect your ring to pick it up again.'
-        : H.keep.at ? 'Chrome didn\'t keep your ring since you last picked it. Tap Connect your ring to pick it, and check the second setting under Never pick the ring again, below.'
-        : 'Tap Connect your ring and pick it. With Chrome\'s two test settings on, that is the last time: Chrome keeps it after that.');
+        : H.keep.at ? 'Chrome didn\'t keep your ring since you last picked it. Tap Connect your ring to pick it, and check the setting under Never pick the ring again, below.'
+        : 'Tap Connect your ring and pick it. With Chrome\'s setting for keeping rings on, that is the last time: Chrome keeps it after that.');
     }
     render();
   }
