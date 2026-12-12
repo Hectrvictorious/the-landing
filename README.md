@@ -83,6 +83,29 @@ simply early; after 9, plainly, in red) and offers Check now. Check in has a Hea
   newest edition isn't today's, and that Check in always has a Health card.
 - `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
   and the real tool, both ways, including what is refused.
+- `tools/look.py` — pictures of the main page with a pretend week (nothing real): every view, light and dark, at a
+  phone's size, and the harbor at the top through a day and a year (see The look).
+
+## The look
+
+Refreshed December 12, 2026, because things got lost in so much plain text, and meant to keep changing now and then
+instead of once.
+
+- Every section is a card (white, dark grey at night) with its title beside a small coloured icon and its count in a
+  badge, so the eye finds Today, Coming up or a question without reading. The colour says what a section holds:
+  violet is Claude's, blue the calendar, coral a question, amber a nudge, green what landed or is growing, rose the
+  body, slate the rest. Titles, labels and buttons are in Barlow Semi Condensed; body text is the phone's own.
+- The icons come from `dress()` in `page.js`, which `paint()` runs after Note to Claude. It only adds drawings. No
+  words, names or buttons change, so Note to Claude's keys and every tap stay the same.
+- Up top is a small picture of the landing: spruce, a dock with its lamp, a red boat. Its sky follows the hour
+  (early light, midday, sunset, night with stars and the lamp lit) and the season (snow on the spruce in winter;
+  leafy trees light green in spring, green in summer, orange in fall). In the app the phone's status bar takes the
+  sky's colour. This part changes by itself.
+- Before and after any change to the look, run `python3 tools/look.py <folder> --harbor` and compare the pictures. It
+  fails if a view throws an error, comes out empty, loses a heading or an icon, or if the sun sits behind the name
+  or the date.
+- The styles and `page.js` are built from the private page in Claude, so a change to the look goes into the private
+  page too before the app is next rebuilt from it.
 
 ## Health: the smart ring
 

@@ -34,6 +34,7 @@
   const fStamp = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', hour: 'numeric', minute: '2-digit' });
   const fDayTime = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const fDow = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' });
+  const fMon = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short' });
   const fHour = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' });
   const hourNow = () => Number(fHour.format(new Date())) || 0;
   const fHM = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
@@ -132,7 +133,7 @@
 
   /* Put html into el only when it changed, and keep whatever he is typing (and where the cursor is) across the repaint. */
   function paint(el, html) {
-    html = withNotes(el, html);
+    html = dress(withNotes(el, html));
     if (el.__html === html) return;
     const keep = {}; el.querySelectorAll('input[id], textarea[id], select[id]').forEach(i => { keep[i.id] = i.value; });
     const act = document.activeElement; const actId = act && act.id && el.contains(act) ? act.id : '';
@@ -218,6 +219,79 @@
       list.map(r => n2cReplyHtml(r, true)).join('') + '</div></section>';
   }
 
+  /* ---------- icons and small dressings (December 12, 2026) ----------
+     The ask was a fresher look: "things get lost with so much plain text". paint() runs every section through dress()
+     after withNotes(): each section title gets a coloured icon in a tile and its count a small badge, and the hour, the
+     one thing, the habit, the weather, the four kinds under Add to The Landing and Note to Claude get an icon too. It only
+     adds drawings. No words, names or buttons change, so Note to Claude's keys and every tap stay exactly as they were.
+     The colour says what a section holds: violet is Claude's, blue the calendar, coral a question, amber a nudge, green
+     what landed or is growing, rose the body. A title it doesn't know gets a plain dot. Icons are 24 by 24, in the line of
+     the tab bar's own. */
+  const ICO = {
+    dot: '<circle cx="12" cy="12" r="3"/>',
+    bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z"/><path d="M10 20.5a2.1 2.1 0 0 0 4 0"/>',
+    list: '<path d="M4 6.5l1.8 1.8L9 5M4 12.5l1.8 1.8L9 11M4 18.5l1.8 1.8L9 17M12.5 7H20M12.5 13H20M12.5 19H20"/>',
+    cal: '<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+    calok: '<rect x="4" y="5.5" width="16" height="15" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4M9 15l2 2 4-4"/>',
+    spark: '<path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+    chat: '<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5V15a1.5 1.5 0 0 1-1.5 1.5h-8.5L6 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V6.5A1.5 1.5 0 0 1 5 5z"/>',
+    back: '<path d="M4 13.5l2.6-7h2.6M14.8 6.5h2.6l2.6 7v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z"/><path d="M4 13.5h4.2l1.6 2.5h4.4l1.6-2.5H20M12 3.5v8M9.2 8.8L12 11.6l2.8-2.8"/>',
+    ask: '<circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 0 1 4.9.7c0 1.7-2.5 2.1-2.5 3.7M12 16.9v.1"/>',
+    trophy: '<path d="M8 4.5h8V9a4 4 0 0 1-8 0z"/><path d="M8 6.5H5.5A2.5 2.5 0 0 0 8 10M16 6.5h2.5A2.5 2.5 0 0 1 16 10M12 13v3.5M9 20h6M10 16.5h4"/>',
+    pencil: '<path d="M4.5 19.5l1-4.3L15.8 4.9a2 2 0 0 1 2.9 2.9L8.4 18.1z"/><path d="M13.8 6.9l2.9 2.9"/>',
+    heart: '<path d="M12 19.5s-7-4.3-7-9.6A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.3c0 5.3-7 9.6-7 9.6z"/>',
+    plus: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
+    bolt: '<path d="M13 3.5L5.5 13.5H11l-1 7 7.5-10H12z"/>',
+    habit: '<path d="M18.5 9A7 7 0 0 0 6 7.5M5.5 15A7 7 0 0 0 18 16.5"/><path d="M6 4v3.8h3.8M18 20v-3.8h-3.8"/>',
+    toggle: '<rect x="3.5" y="7" width="17" height="10" rx="5"/><circle cx="15.5" cy="12" r="2.6"/>',
+    pulse: '<path d="M3.5 12.5h4l2-5.5 4 11 2-5.5h5"/>',
+    moon: '<path d="M18.5 14.8A7.2 7.2 0 0 1 9.2 5.5a7.3 7.3 0 1 0 9.3 9.3z"/>',
+    dots: '<circle cx="6.5" cy="8" r="1.4"/><circle cx="12" cy="8" r="1.4"/><circle cx="17.5" cy="8" r="1.4"/><circle cx="6.5" cy="13.5" r="1.4"/><circle cx="12" cy="13.5" r="1.4"/><circle cx="6.5" cy="19" r="1.4"/>',
+    bulb: '<path d="M9.5 17.5h5M10.3 20.5h3.4M12 3.5a5.5 5.5 0 0 0-3.2 10c.6.4.9 1 .9 1.7v.3h4.6v-.3c0-.7.3-1.3.9-1.7A5.5 5.5 0 0 0 12 3.5z"/>',
+    star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+    phone: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.9v.1"/>',
+    wait: '<path d="M7 3.5h10M7 20.5h10M8 3.5v3a4 4 0 0 0 1.7 3.3L12 11.5l2.3-1.7A4 4 0 0 0 16 6.5v-3M8 20.5v-3a4 4 0 0 1 1.7-3.3l2.3-1.7 2.3 1.7a4 4 0 0 1 1.7 3.3v3"/>',
+    stack: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
+    target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/>',
+    check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.3l2.5 2.5 5-5.3"/>',
+    pause: '<circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',
+    cloud: '<path d="M7.5 18.5H17a3.8 3.8 0 0 0 .5-7.6A5.3 5.3 0 0 0 7.3 10a4.3 4.3 0 0 0 .2 8.5z"/>',
+    rain: '<path d="M7.5 15H17a3.6 3.6 0 0 0 .5-7.2A5 5 0 0 0 7.8 7a4 4 0 0 0-.3 8z"/><path d="M9 18l-1 2.5M13 18l-1 2.5M17 18l-1 2.5"/>',
+    snow: '<path d="M7.5 15H17a3.6 3.6 0 0 0 .5-7.2A5 5 0 0 0 7.8 7a4 4 0 0 0-.3 8z"/><path d="M8.5 19v.1M12 18.5v.1M15.5 19v.1M10.3 21.3v.1M13.8 21.3v.1"/>'
+  };
+  const svgI = (n, cls) => '<svg' + (cls === '' ? '' : ' class="' + (cls || 'i') + '"') + ' viewBox="0 0 24 24" aria-hidden="true">' + (ICO[n] || ICO.dot) + '</svg>';
+  const tile = (n, hue) => '<span class="ico ' + hue + '" aria-hidden="true">' + svgI(n, '') + '</span>';
+  /* each section title's icon and colour, by its id; the ones without an id, by how the title begins */
+  const HEADS = { rmH: 'bell amber', bkH: 'back violet', tH: 'list spruce', qH: 'ask coral', n2cH: 'chat violet', fH: 'spark teal', cH: 'cal blue',
+    capH: 'pencil spruce', wH: 'trophy green', ciRg: 'heart rose', ciA: 'plus spruce', ciN: 'bolt amber', ciH: 'habit green', ciQ: 'ask coral',
+    ciU: 'toggle coral', ciW: 'calok blue', ciR: 'pulse rose', ciC: 'moon violet', ciD: 'dots green', ciK: 'bulb amber', ciF: 'star slate', apH: 'phone slate' };
+  const HEAD_TITLES = [[/^Needs a yes or no/, 'toggle coral'], [/^This week/, 'cal blue'], [/^Later/, 'cal slate'], [/^No date/, 'stack slate'],
+    [/^Waiting/, 'wait amber'], [/^Add something/, 'plus spruce'], [/^Landed/, 'trophy green'], [/^How this page works/, 'info slate']];
+  const KIND_ICON = { reminder: 'bell amber', check: 'ask coral', habit: 'habit green', other: 'pencil spruce' };
+  const tileOf = k => { const p = String(k || 'dot slate').split(' '); return tile(p[0], p[1]); };
+  function headTile(id, title) {
+    const t = HEADS[id] ? null : HEAD_TITLES.find(x => x[0].test(title));
+    return tileOf(HEADS[id] || (t && t[1]));
+  }
+  const nowIcon = t => (/hard thing/i.test(t) ? 'bolt' : /evening|done/i.test(t) ? 'moon' : 'sun');
+  const weatherIcon = t => (/snow|flurr|sleet/i.test(t) ? 'snow' : /rain|shower|drizzle|storm/i.test(t) ? 'rain' : /sun|clear/i.test(t) ? 'sun' : 'cloud');
+  function dress(html) {
+    return html
+      .replace(/<h2 class="h"((?: id="[A-Za-z0-9]+")?)>([^<]*)<\/h2>/g, (m, idAttr, text) => {
+        const id = (/id="([^"]+)"/.exec(idAttr) || [])[1] || '';
+        const cut = text.indexOf(' · '); const title = cut < 0 ? text : text.slice(0, cut); const count = cut < 0 ? '' : text.slice(cut + 3);
+        return '<h2 class="h"' + idAttr + '>' + headTile(id, unesc(title)) + '<span class="ht">' + title + '</span>' + (count ? '<span class="hn">' + count + '</span>' : '') + '</h2>';
+      })
+      .replace(/(<section class="now"[^>]*>)<div class="eyebrow">([^<]*)<\/div>/g, (m, open, t) => open + '<div class="eyebrow">' + tile(nowIcon(t), 'green') + '<span>' + t + '</span></div>')
+      .replace(/(<section class="one( landed| set)?"[^>]*>)<div class="eyebrow">/g, (m, open, k) => open + '<div class="eyebrow">' + (k === ' landed' ? tile('check', 'green') : k === ' set' ? tile('pause', 'slate') : tile('target', 'red')))
+      .replace(/(<section class="habit"[^>]*>)<div class="eyebrow">/g, (m, open) => open + '<div class="eyebrow">' + tile('habit', 'green'))
+      .replace(/<p class="weather">([^<]*)<\/p>/g, (m, t) => '<p class="weather">' + svgI(weatherIcon(t)) + '<span>' + t + '</span></p>')
+      .replace(/(<button class="kind" type="button" data-act="addopen" data-id="(reminder|check|habit|other)"[^>]*>)/g, (m, open, k) => open + tileOf(KIND_ICON[k]))
+      .replace(/(<button class="link" type="button" data-act="n2c" data-id="[^"]*">)Note to Claude<\/button>/g, (m, open) => open + svgI('pencil') + 'Note to Claude</button>');
+  }
+
   function render() {
     renderMast(); renderStrip(); renderTabs();
     VIEWS.forEach(v => { $('view-' + v).hidden = S.view !== v; });
@@ -231,6 +305,16 @@
   function renderMast() {
     $('mastDate').textContent = fLong.format(asDate(todayYMD()));
     $('mastSub').textContent = S.config.owner ? String(S.config.owner) + '\u2019s day' : '';
+    /* the harbor up top follows the hour and the season, so the page doesn't look the same all year (December 12, 2026);
+       in the app the phone's status bar takes the sky's colour */
+    const c = clockNow(), mo = Number(todayYMD().slice(5, 7)), root = document.documentElement;
+    const tod = c < 5 || c >= 20 ? 'night' : c < 11 ? 'morning' : c < 16.5 ? 'day' : 'evening';
+    const season = mo === 12 || mo <= 2 ? 'winter' : mo <= 5 ? 'spring' : mo <= 8 ? 'summer' : 'fall';
+    if (root.dataset.tod !== tod || root.dataset.season !== season) {
+      root.dataset.tod = tod; root.dataset.season = season;
+      const meta = document.querySelector('meta[name="theme-color"]'), sky = getComputedStyle(root).getPropertyValue('--sky-a').trim();
+      if (meta && sky) meta.setAttribute('content', sky);
+    }
   }
 
   function renderStrip() {
@@ -892,7 +976,8 @@
     const shown = S.allComing || near.length < 3 ? cu : near;
     paint($('todayComing'), cu.length ? '<section class="sec" aria-labelledby="cH"><h2 class="h" id="cH">Coming up</h2><div>' + shown.map(c => {
       const n = dayDiff(c.date, todayYMD());
-      return '<div class="crow' + (n <= 2 ? ' soon' : '') + '"><div class="cdate">' + esc(fShort.format(asDate(c.date))) + '<small>' + esc(inDays(c.date)) + '</small></div><div><div class="ctitle">' + esc(c.title) + '</div>' + (c.note ? '<div class="cnote">' + esc(c.note) + '</div>' : '') + '</div>' + dot(c.area) + '</div>';
+      const leaf = c.date.slice(0, 7) === todayYMD().slice(0, 7) ? fDow.format(asDate(c.date)) : fMon.format(asDate(c.date));   // a calendar leaf: the weekday, or the month once it isn't this one
+      return '<div class="crow' + (n <= 2 ? ' soon' : '') + '"><div class="cdate" title="' + esc(fLong.format(asDate(c.date))) + '"><span class="cleaf"><b>' + esc(leaf) + '</b><i>' + Number(c.date.slice(8)) + '</i></span><small>' + esc(inDays(c.date)) + '</small></div><div><div class="ctitle">' + esc(c.title) + '</div>' + (c.note ? '<div class="cnote">' + esc(c.note) + '</div>' : '') + '</div>' + dot(c.area) + '</div>';
     }).join('') + '</div>' + (cu.length > shown.length ? '<div class="row"><button class="link" type="button" data-act="morecoming">Show ' + (cu.length - shown.length) + ' more, through ' + esc(fShort.format(asDate(cu[cu.length - 1].date))) + '</button></div>' : (S.allComing && cu.length > near.length && near.length >= 3 ? '<div class="row"><button class="link" type="button" data-act="morecoming">Show the next week only</button></div>' : '')) + '</section>' : '');
 
     renderCaps();
