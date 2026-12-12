@@ -1241,7 +1241,7 @@
       line();
       vals.forEach((v, i) => { if (v != null) g += '<circle class="hw-dot" cx="' + f(i * HWS + HWS / 2) + '" cy="' + f(y(v)) + '" r="4.5"/>'; });
     }
-    dates.forEach((d, i) => { g += '<rect class="hw-hit" data-act="hday" data-id="' + d + '" x="' + f(i * HWS) + '" y="0" width="' + f(HWS) + '" height="' + HWH + '"/>'; });
+    dates.forEach((d, i) => { g += '<rect class="hw-hit" data-act="ringday" data-id="' + d + '" x="' + f(i * HWS) + '" y="0" width="' + f(HWS) + '" height="' + HWH + '"/>'; });
     const said = m.name + ', the last seven days: ' + dates.map((d, i) => fDow.format(asDate(d)) + ' ' + (vals[i] != null ? m.fmt(vals[i]) : 'none')).join(', ') + (u != null ? '. Your usual: ' + m.fmt(u) + '.' : '.');
     return '<svg viewBox="0 0 ' + HWW + ' ' + HWH + '" role="img" aria-label="' + esc(said) + '">' + g + '</svg>';
   }
@@ -1279,7 +1279,7 @@
           (r.t.usual != null ? '<span class="hw-s"><i class="hw-u" aria-hidden="true"></i>usual ' + esc(r.m.fmt(r.t.usual)) + '</span>' : '') + '</div>' +
           '<div class="hw-c">' + hwChart(days, r, dates, sel) + '</div>';
       }).join('') +
-        '<div class="hw-dk" aria-hidden="true"></div><div class="hw-days">' + dates.map(d => '<button type="button" data-act="hday" data-id="' + d + '" aria-pressed="' + (d === sel) + '" aria-label="' + esc(fLong.format(asDate(d))) + '">' + esc(fDow.format(asDate(d)).slice(0, 2)) + '</button>').join('') + '</div></div>';
+        '<div class="hw-dk" aria-hidden="true"></div><div class="hw-days">' + dates.map(d => '<button type="button" data-act="ringday" data-id="' + d + '" aria-pressed="' + (d === sel) + '" aria-label="' + esc(fLong.format(asDate(d))) + '">' + esc(fDow.format(asDate(d)).slice(0, 2)) + '</button>').join('') + '</div></div>';
       const sx = sel && days[sel] && ringLine(days[sel]);
       h += '<p class="hw-day" aria-live="polite"><b>' + esc(ringDayName(sel)) + ':</b> ' + esc(sx || 'nothing from your ring that day.') + '</p>';
       const list = dates.slice().reverse().filter(d => days[d] && ringLine(days[d]));
@@ -1915,7 +1915,7 @@
     knowall() { S.knowAll = !S.knowAll; schedule(); },
     readall() { S.readAll = !S.readAll; schedule(); },
     openhealth() { openHealth(); },
-    hday(id) { S.hDay = S.hDay === id ? '' : id; schedule(); },
+    ringday(id) { S.hDay = S.hDay === id ? '' : id; schedule(); },          // a day on the Health card (hday is the habit's Done today)
     lok(id) { if (patchDoc('learned', id, { ok: true, okOn: todayYMD() })) toast('Good. Kept.'); },
     lno(id) { patchDoc('learned', id, { ok: false, okOn: todayYMD(), correction: '' }); },
     fixsave(id) {
