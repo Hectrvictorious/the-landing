@@ -541,6 +541,30 @@ def main():
         check(not errors, 'no errors comparing nights' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
+        # ---------- a ring that logs every half hour (Josh's does) ----------
+        ctx, page, errors = open_page(browser, base, {})
+        page.evaluate('''(() => {
+          const pad = x => String(x).padStart(2, '0'), ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+          const days = {};
+          for (let i = 0; i <= 10; i++) {
+            const d = new Date(); d.setDate(d.getDate() - i);
+            /* a reading every sixth five-minute slot: 61 and 62 by turns overnight (67 and 68 on the last night), 75 by day */
+            days[ymd(d)] = { hr: { range: 5, v: Array.from({ length: 288 }, (_, k) => (k % 6 ? 0 : k < 84 ? (i === 0 ? 67 : 61) + (k % 12 ? 1 : 0) : 75)) } };
+          }
+          localStorage.setItem('tl.ring', JSON.stringify({ v: 1, days: days, device: { id: 'x', name: 'COLMI Ring 2', ok: 1 } }));
+        })()''')
+        page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        rests = page.evaluate('(() => { const H = window.LandingHealth, d = Object.keys(H.history().days).sort(); return [H.summary(d[d.length - 1]).rest, H.summary(d[0]).rest]; })()')
+        check(rests == [67, 61], 'a ring that logs every half hour still gives a resting heart rate: its lowest half-hourly reading (' + str(rests) + ')')
+        look = page.inner_text('#lookBox') if page.is_visible('#lookBox') else ''
+        check('resting heart rate was 6 beats above your usual' in look, 'and a night with it higher than usual is noticed (' + look.replace('\n', ' ')[:80] + ')')
+        page.evaluate('''(() => { const h = JSON.parse(localStorage.getItem('tl.ring')); const k = Object.keys(h.days).sort().pop();
+          h.days[k].hr.v = h.days[k].hr.v.map((x, i) => (i === 0 || i === 6 ? x : 0)); localStorage.setItem('tl.ring', JSON.stringify(h)); })()''')
+        page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        check(page.evaluate('(() => { const H = window.LandingHealth, d = Object.keys(H.history().days).sort(); return H.summary(d[d.length - 1]).rest; })()') is None, 'but two readings in a day are not enough to call one resting')
+        check(not errors, 'no errors with a half-hourly log' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
         # ---------- a ring with no temperature sensor and an older firmware with no HRV ----------
         ctx, page, errors = open_page(browser, base, {'noTemp': True, 'noHrv': True})
         page.click('#bConnect')

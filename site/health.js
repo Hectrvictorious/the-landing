@@ -119,12 +119,20 @@
     log.forEach((v, i) => { if (plausible(v)) pts.push([i * range, v]); });
     const spot = (r.spot || []).filter(p => plausible(p[1]));
     const all = pts.map(p => p[1]).concat(spot.map(p => p[1]));
-    const w = Math.max(1, Math.round(30 / range));
+    /* Resting: the lowest half hour of readings, however often the ring logs. Its own setting decides that (every 5
+       minutes up to every half hour, or longer), so the usual gap between readings is the step: every 5 minutes, six
+       readings in a row make a half hour; every half hour, each reading is one. Readings with a gap between them
+       aren't one half hour. A day needs three readings before it has a resting heart rate. */
+    const gaps = [];
+    for (let i = 1; i < pts.length; i++) gaps.push(pts[i][0] - pts[i - 1][0]);
+    const step = gaps.length ? median(gaps) : 30;
+    const w = Math.max(1, Math.round(30 / step));
     let rest = null;
-    for (let i = 0; i + w <= log.length; i++) {
-      let t = 0, ok = true;
-      for (let j = i; j < i + w; j++) { if (!plausible(log[j])) { ok = false; break; } t += log[j]; }
-      if (ok && (rest === null || t / w < rest)) rest = t / w;
+    for (let i = 0; pts.length >= 3 && i + w <= pts.length; i++) {
+      if (pts[i + w - 1][0] - pts[i][0] > (w - 1) * step) continue;
+      let t = 0;
+      for (let j = i; j < i + w; j++) t += pts[j][1];
+      if (rest === null || t / w < rest) rest = t / w;
     }
     const tot = s === todayS() && r.tot && ymd(new Date(r.tot.at)) === s ? r.tot : null;
     const steps = Math.max(Array.isArray(r.steps) ? sum(r.steps) : 0, tot ? tot.steps : 0);
