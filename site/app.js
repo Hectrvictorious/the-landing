@@ -8,7 +8,7 @@
    his private Claude page. The key comes in the link that set this device up, after the #, and that part of a link
    never reaches a server. Each edition is read straight from the repository's "editions" branch on GitHub, where
    the agent puts it; the site's sealed copy and the public relay (ntfy.sh) are the fallbacks. Taps leave through the
-   relay. GitHub and the relay hold only ciphertext.
+   relay, at an address made from the key. GitHub and the relay hold only ciphertext.
 
    Nothing personal is written in this file. */
 (() => {
@@ -47,13 +47,18 @@
   async function gunzip(u8) { const r = new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))); return new Uint8Array(await r.arrayBuffer()); }
 
   /* ---------- the key ---------- */
-  const K = { raw: null, key: null, fp: '', topic: '' };
+  const K = { raw: null, key: null, fp: '', topic: '', topic2: '', check: '' };
   async function setKey(raw) {
     const bytes = b64d(raw); if (bytes.length !== 32) throw new Error('bad key');
     K.key = await crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     K.raw = raw;
     K.fp = (await sha256hex(bytes)).slice(0, 8);
     K.topic = 'tl' + (await sha256hex(enc.encode('topic:' + raw))).slice(0, 22);
+    /* The private address (December 2026). The first one above was also written in the site's public settings, so
+       taps move to this one, which exists only where the key does and in the site's locked GitHub secret. The site
+       shows it has the address by publishing this short check of it, never the address itself. */
+    K.topic2 = 'tl' + (await sha256hex(enc.encode('relay2:' + raw))).slice(0, 30);
+    K.check = (await sha256hex(enc.encode('relay check:' + K.topic2))).slice(0, 16);
   }
   /* What an envelope says in the clear is bound to its contents, so nobody can relabel or reorder the parts. */
   const aadOf = e => enc.encode(['L1', e.fp, e.id, e.k, e.ts, e.g, e.i, e.n].join('|'));
@@ -79,7 +84,12 @@
   let DOCS = {};         // BASE.docs with OPS applied: what the page reads
   const PARTS = {};      // groups still arriving
   const BAD = {};        // groups that wouldn't open (kept for this visit only)
-  const SY = { lastOk: 0, lastTry: 0, backoff: 0, refused: 0, flushing: false, polling: false, archIds: null, resent: {}, err: '' };
+  const SY = { lastOk: 0, lastTry: 0, backoff: 0, refused: 0, flushing: false, polling: false, archIds: null, resent: {}, err: '', moved: 0, resendAll: false };
+  /* Taps go to the private address once the site's copy shows it has that address too (until then nothing would keep
+     them past the relay's 12 hours), and to the first address before that. Both are read for two weeks after the
+     move, so nothing sent the old way is missed. */
+  const sendTo = () => (SY.moved ? K.topic2 : K.topic);
+  const readFrom = () => (SY.moved && Date.now() - SY.moved > 14 * DAY ? [K.topic2] : [K.topic2, K.topic]);
   const listeners = new Set();
 
   function merge(a, b) { Object.keys(b).forEach(k => { const v = b[k]; if (isObj(v) && isObj(a[k])) merge(a[k], v); else a[k] = clone(v); }); return a; }
@@ -180,7 +190,7 @@
     SY.flushing = true;
     try {
       while (OUT.length) {
-        const r = await fetchT(RELAY + K.topic, { method: 'POST', body: JSON.stringify(OUT[0]) }, 12000);
+        const r = await fetchT(RELAY + sendTo(), { method: 'POST', body: JSON.stringify(OUT[0]) }, 12000);
         if (r.status === 429) {
           const wait = REFUSED_WAIT[Math.min(SY.refused, REFUSED_WAIT.length - 1)]; SY.refused++;
           SY.backoff = Date.now() + wait; clearTimeout(flushT); flushT = setTimeout(flush, wait + 300); break;
@@ -227,14 +237,16 @@
   async function poll() {
     if (!K.key || SY.polling) return;
     SY.polling = true; SY.lastTry = Date.now();
-    try {
-      const r = await fetchT(RELAY + K.topic + '/json?poll=1&since=12h', { cache: 'no-store' }, 15000);
-      if (r.ok) {
-        const envs = [];
+    const envs = []; let heard = false;
+    for (const topic of readFrom()) {
+      try {
+        const r = await fetchT(RELAY + topic + '/json?poll=1&since=12h', { cache: 'no-store' }, 15000);
+        if (!r.ok) continue;
+        heard = true;
         (await r.text()).split('\n').forEach(line => { if (!line.trim()) return; try { const m = JSON.parse(line); if (m.event === 'message' && m.message) envs.push(JSON.parse(m.message)); } catch (e) { /* not ours */ } });
-        await ingest(envs); SY.lastOk = Date.now(); store.set('ok', SY.lastOk);
-      }
-    } catch (e) { /* offline */ }
+      } catch (e) { /* offline */ }
+    }
+    try { if (heard) { await ingest(envs); SY.lastOk = Date.now(); store.set('ok', SY.lastOk); } } catch (e) { /* keep what we have */ }
     SY.polling = false; notify();
     flush();
   }
@@ -251,13 +263,16 @@
     } catch (e) { /* offline, or no edition yet */ }
   }
   /* The relay forgets a message after about 12 hours, so the site keeps a sealed copy of the latest edition and the
-     recent taps. A tap of ours that copy is still missing three hours on goes out again, so it isn't lost. */
+     recent taps. A tap of ours that copy is still missing three hours on goes out again, so it isn't lost. The copy
+     also says (as a short check) which address it keeps: when that is the private one, taps move there, and every tap
+     of ours it doesn't hold yet goes out again at once, on the new address. */
   async function loadArchive() {
     if (!K.key) return;
     try {
       const r = await fetchT(ARCHIVE, { cache: 'no-store' }, 15000);
       if (!r.ok) return;
       const j = await r.json(); const evs = Array.isArray(j && j.events) ? j.events : [];
+      if (!SY.moved && K.check && j && j.relay === K.check) { SY.moved = Date.now(); store.set('moved', SY.moved); SY.resendAll = true; notify(); }
       SY.archIds = {}; evs.forEach(e => { if (e && typeof e.g === 'string') SY.archIds[e.g] = 1; });
       await ingest(evs);
       await keepAlive();
@@ -265,9 +280,10 @@
   }
   async function keepAlive() {
     if (!SY.archIds) return;
-    const now = Date.now(); let added = false;
+    const now = Date.now(); let added = false; const all = SY.resendAll; SY.resendAll = false;
     for (const o of OPS) {
-      if (!o.mine || now - o.ts < 3 * 36e5 || SY.archIds[o.id] || (SY.resent[o.id] && now - SY.resent[o.id] < 3 * 36e5) || OUT.some(e => e.g === o.id)) continue;
+      if (!o.mine || SY.archIds[o.id] || OUT.some(e => e.g === o.id)) continue;
+      if (!all && (now - o.ts < 3 * 36e5 || (SY.resent[o.id] && now - SY.resent[o.id] < 3 * 36e5))) continue;
       SY.resent[o.id] = now;
       try { (await sealGroup('o', enc.encode(JSON.stringify({ id: o.id, ts: o.ts, w: o.w, p: o.p, d: o.d })), o.id, o.ts)).forEach(e => OUT.push(e)); added = true; } catch (e) { /* try next time */ }
     }
@@ -342,7 +358,7 @@
   }
 
   /* ---------- start ---------- */
-  function wipe() { ['base', 'ops', 'out', 'seen', 'ok'].forEach(k => store.del(k)); BASE = null; OPS = []; OUT = []; SEEN = {}; DOCS = {}; }
+  function wipe() { ['base', 'ops', 'out', 'seen', 'ok', 'moved'].forEach(k => store.del(k)); BASE = null; OPS = []; OUT = []; SEEN = {}; DOCS = {}; SY.moved = 0; }
   async function boot() {
     if (!(window.crypto && crypto.subtle && crypto.getRandomValues && window.DecompressionStream)) return null;
     const fromLink = keyIn(location.hash);
@@ -350,7 +366,7 @@
     const raw = store.get('key', null);
     if (!raw) return null;
     try { await setKey(raw); } catch (e) { store.del('key'); return null; }
-    BASE = store.get('base', null); OPS = store.get('ops', []); OUT = store.get('out', []); SEEN = store.get('seen', {}); SY.lastOk = store.get('ok', 0);
+    BASE = store.get('base', null); OPS = store.get('ops', []); OUT = store.get('out', []); SEEN = store.get('seen', {}); SY.lastOk = store.get('ok', 0); SY.moved = Number(store.get('moved', 0)) || 0;
     if (!validBase(BASE)) BASE = null;
     if (!Array.isArray(OPS)) OPS = []; if (!Array.isArray(OUT)) OUT = []; if (!isObj(SEEN)) SEEN = {};
     rebuild();
@@ -412,13 +428,16 @@
 
   window.LandingApp = {
     build: BUILD,
-    status: () => ({ linked: !!K.key, baseAt: BASE ? BASE.asOf : '', waiting: OUT.length, lastOk: SY.lastOk, taps: OPS.length, err: SY.err, canLink: !!(window.crypto && crypto.subtle && window.DecompressionStream) }),
+    status: () => ({ linked: !!K.key, baseAt: BASE ? BASE.asOf : '', waiting: OUT.length, lastOk: SY.lastOk, taps: OPS.length, err: SY.err, canLink: !!(window.crypto && crypto.subtle && window.DecompressionStream), address: SY.moved ? 'private' : 'first' }),
     sync: () => sync(),
     unlink: () => { wipe(); store.del('key'); store.del('ring'); K.key = null; K.raw = null; location.reload(); },   // the Health page's history goes too
     /* Linking by hand, and moving the link to another browser on the same phone. The link holds the key: it is only
        ever shown to, or handed on by, a device that already has it. */
     link: text => linkFrom(text),
     joinLink: () => (K.raw ? location.origin + HOME() + '#join=' + K.raw : ''),
+    /* The private tap address, for the one-time GitHub secret (TAP_ADDRESS) the site's copy needs. Like the link,
+       it is only ever shown by a device that already has the key. */
+    tapAddress: () => (K.key ? K.topic2 : ''),
     chromeLink: () => (K.raw ? 'intent://' + location.host + HOME() + '#join=' + K.raw + '#Intent;scheme=https;package=com.android.chrome;end' : ''),
     where: () => WHERE
   };

@@ -54,6 +54,12 @@ simply early; after 9, plainly, in red) and offers Check now. Check in has a Hea
 - The relay forgets a message after about 12 hours, so the workflow keeps a sealed copy of the newest editions and
   the recent taps in `data/sync.json`. That file is published with the site but never committed, so there is no
   history of it here.
+- Taps travel on a relay address made from the key, so only the owner's devices and the agent know it. The workflow
+  reads it from the repository's locked secret `TAP_ADDRESS` (it is never written in this repository), and
+  `data/sync.json` carries only a short check of it. Until December 2026 the first address was written in the
+  workflow, so the app moved to a second, private one: it keeps using the first until the site's copy shows the check
+  of the private one, then moves, sends again any tap the copy doesn't hold yet, and reads both for two weeks.
+  Until the secret is added, a linked app shows how under Horizon, **This device**, with a **Copy the address** button.
 - The relay allows each internet address a set number of messages a day. An agent's sandbox shares its addresses
   with many others, and by December 2026 they were over that limit most mornings, which is why editions now go
   through GitHub. When the relay fallback is used, `landing_sync.py` posts over a fresh connection until one is
@@ -226,10 +232,11 @@ phone gets linked.
 
 ## Starting over with a new key
 
-Generate 32 random bytes (base64url), store them in the private page's settings, and change `SYNC_TOPIC` and
-`SYNC_FP` in the workflow: the fingerprint is the first 8 hex digits of the key's SHA-256, and the topic is `tl`
-followed by the first 22 hex digits of the SHA-256 of `topic:` plus the key text. Link the devices again. Old
-messages become unreadable.
+Generate 32 random bytes (base64url), store them in the private page's settings, and change `SYNC_FP` in the
+workflow: the first 8 hex digits of the key's SHA-256. Link the devices again. Then put the new key's private relay
+address in the repository secret `TAP_ADDRESS`: a linked app shows it under Horizon, **This device**, with a copy
+button, until the site has it. (It is `tl` followed by the first 30 hex digits of the SHA-256 of `relay2:` plus the
+key text. Never write it in the repository.) Old messages become unreadable.
 
 ## If GitHub emails that the scheduled workflow was disabled
 
