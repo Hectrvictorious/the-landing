@@ -29,11 +29,11 @@ jobs:
       - name: Fetch the newest sealed edition from the editions branch
         run: |
           git fetch -q --depth 1 origin editions && git show FETCH_HEAD:edition.json > "$RUNNER_TEMP/edition.json" && echo "edition fetched" || echo "no editions branch yet"
-      - name: Refresh the sealed copy (this step never sees the key)
+      - name: Refresh the sealed copy (this step never sees the key; the relay address comes from a locked secret)
         id: merge
         env:
           EDITION_FILE: ${{ runner.temp }}/edition.json
-          SYNC_TOPIC: tl12f4f47c0d350bcd72af38
+          SYNC_TOPIC: ${{ secrets.TAP_ADDRESS }}   # the relay address: a locked secret, never written in this file or the log
           SYNC_FP: e8deefc0
           SITE_URL: https://hectrvictorious.github.io/the-landing/
         run: |

@@ -1017,6 +1017,18 @@
       '<p class="meta">If that button does nothing, go to Horizon here and tap Copy the link, then paste it into the app in Chrome.</p></div>';
   }
 
+  /* December 2026: the phone's taps move to a private address, made from the key. The site's half-hourly copy keeps
+     taps past the relay's 12 hours, so it needs that address too, as a locked GitHub secret named TAP_ADDRESS, and only
+     the owner can add one. So the app shows how, once, until the site's copy shows it has the address. */
+  function tapStep(A) {
+    return '<div class="notice"><p><b>One step on GitHub makes your taps\' address private.</b> Until then they use the old address, which works the same.</p>' +
+      '<ol class="howto"><li>Tap Copy the address.</li><li>Tap Open GitHub, and sign in if it asks.</li><li>Under Name, type TAP_ADDRESS. Under Secret, paste.</li><li>Tap Add secret.</li></ol>' +
+      '<div class="row"><button class="btn small primary" type="button" data-act="tapcopy">Copy the address</button>' +
+      '<a class="btn small" href="https://github.com/Hectrvictorious/the-landing/settings/secrets/actions/new" target="_blank" rel="noopener">Open GitHub</a></div>' +
+      (S.showTap ? '<div class="linkbox"><input type="text" class="link-out" readonly value="' + esc(A.tapAddress()) + '" aria-label="The address"></div><p class="meta">Press and hold it, choose Select all, then Copy.</p>' : '') +
+      '<p class="meta">This note goes away by itself within the hour after the site has it.</p></div>';
+  }
+
   function appBlock() {
     const A = window.LandingApp;
     if (A) {
@@ -1026,7 +1038,8 @@
         '<p>' + (st.linked ? 'Linked. ' + (when ? 'The newest edition here arrived ' + esc(when) + '.' : 'No edition has arrived yet. The next one comes before 9 in the morning.') : 'Not linked yet.') +
         (st.waiting ? ' ' + st.waiting + ' tap' + (st.waiting === 1 ? ' is' : 's are') + ' waiting to go out. They\'re saved here and will send by themselves.' : st.linked ? ' Everything you\'ve tapped has been sent.' : '') + '</p>' +
         (st.err ? '<p class="notice bad">' + esc(st.err) + '</p>' : '') +
-        '<p class="meta">Your taps are saved on this device first, then sent sealed. The page in Claude catches up each morning.</p>' +
+        (st.linked && st.address === 'first' && A.tapAddress ? tapStep(A) : '') +
+        '<p class="meta">Your taps are saved on this device first, then sent sealed' + (st.address === 'private' ? ' to a private address' : '') + '. The page in Claude catches up each morning.</p>' +
         '<div class="row"><button class="btn small" type="button" data-act="appsync">Check for updates</button>' +
         (st.linked ? '<button class="btn small quiet" type="button" data-act="appunlink">' + (S.unlinkArm ? 'Tap again to unlink' : 'Unlink this device') + '</button>' : '') + '</div>' +
         (st.linked && A.joinLink ? '<p class="meta">Want this in a different browser on this phone?</p><div class="row">' + chromeHop(A, 'btn small') +
@@ -1596,6 +1609,12 @@
       S.linkMiss = true; schedule();
     },
     appcopy() { if (window.LandingApp && window.LandingApp.joinLink) copyLink(window.LandingApp.joinLink()); },
+    tapcopy() {
+      const t = window.LandingApp && window.LandingApp.tapAddress ? window.LandingApp.tapAddress() : ''; if (!t) return;
+      const shown = () => { S.showTap = true; schedule(); toast('Couldn\'t copy from here. The address is shown below instead.'); };
+      if (!navigator.clipboard || !navigator.clipboard.writeText) { shown(); return; }
+      navigator.clipboard.writeText(t).then(() => toast('Copied. Paste it into GitHub as the secret.')).catch(shown);
+    },
     appstay() { try { localStorage.setItem('tl.stay', '1'); } catch (e) { /* it will ask again next time */ } schedule(); },
     copylink() { const app = S.appInfo || {}; const url = safeAppUrl(app.url); if (url && /^[A-Za-z0-9_-]{43}$/.test(String(app.key || ''))) copyLink(url + '#join=' + app.key); },
     appsync() { if (window.LandingApp) { toast('Checking…'); window.LandingApp.sync().then(() => { toast('Up to date.'); schedule(); }); } },

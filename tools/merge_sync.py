@@ -8,9 +8,14 @@ site but never committed, so the repository holds no record of past messages.
 
 This script never sees the key. It only checks each envelope's shape and key fingerprint.
 
+The relay address (SYNC_TOPIC) comes from the repository's locked secret TAP_ADDRESS and is never written anywhere:
+not in this file, not in the workflow, not in the copy, not in the log. The copy carries only a short check of it
+("relay"), so the owner's devices can tell the site has their private address before they move their taps to it.
+Without the secret the copy is still kept and still gets each new edition; only the relay is not read.
+
 Usage: merge_sync.py site/data/sync.json     (env SYNC_TOPIC, SYNC_FP, SITE_URL, EDITION_FILE; RELAY_URL for tests)
 Exit 3 means the live copy could not be read; the workflow then leaves the site as it is."""
-import json, os, re, subprocess, sys, time
+import hashlib, json, os, re, subprocess, sys, time
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'site/data/sync.json'
 TOPIC = os.environ.get('SYNC_TOPIC', '').strip()
@@ -24,8 +29,12 @@ KEEP_STATES = 3          # newest complete editions kept
 KEEP_OP_DAYS = 6         # taps are folded into an edition within a day; this is slack
 MAX_BYTES = 3_000_000
 
-if not re.fullmatch(r'[A-Za-z0-9_-]{8,64}', TOPIC) or not re.fullmatch(r'[0-9a-f]{8}', FP):
-    print('SYNC_TOPIC / SYNC_FP not set; nothing to do', file=sys.stderr); sys.exit(0)
+if not re.fullmatch(r'[0-9a-f]{8}', FP):
+    print('SYNC_FP not set; nothing to do', file=sys.stderr); sys.exit(0)
+TOPIC_OK = bool(re.fullmatch(r'[A-Za-z0-9_-]{8,64}', TOPIC))
+if not TOPIC: print('no relay address yet (the TAP_ADDRESS secret is not set): keeping the copy and adding editions only', file=sys.stderr)
+elif not TOPIC_OK: print('the TAP_ADDRESS secret is not a relay address (letters, digits, - and _ only, 8 to 64 of them): the relay is not read', file=sys.stderr)
+CHECK = hashlib.sha256(('relay check:' + TOPIC).encode()).hexdigest()[:16] if TOPIC_OK else ''
 
 
 def valid(e):
@@ -45,12 +54,13 @@ def curl(url, timeout=40):
 
 
 # 1. Start from the copy the live site is serving (nothing is kept in the repository).
-events = []
+events, live_check = [], ''
 if SITE != '/':
     code, body = curl(SITE + 'data/sync.json?t=' + str(int(time.time())))
     if code == 200:
         try:
             j = json.loads(body); events = [e for e in (j.get('events', []) if isinstance(j, dict) else []) if valid(e)]
+            live_check = str(j.get('relay') or '') if isinstance(j, dict) else ''
         except Exception as err:
             print('live copy unreadable, starting over:', err, file=sys.stderr)
     elif code == 404:
@@ -62,14 +72,15 @@ live_ids = sorted(have)
 
 # 2. Add what is new on the relay. The relay limits each address, and build machines share theirs, so a refusal
 #    gets a few more tries; if it still says no, the copy simply stays as it is until the next run.
-for attempt in range(4):
+code, body = 0, ''
+for attempt in range(4 if TOPIC_OK else 0):
     code, body = curl(f'{RELAY}{TOPIC}/json?poll=1&since=12h')
     if code == 200 or (code and code != 429 and code < 500): break
     time.sleep(6)
 added = 0
-if code != 200:
+if TOPIC_OK and code != 200:
     print('relay did not answer:', code, (body or '')[:200], file=sys.stderr)
-else:
+elif TOPIC_OK:
     for line in body.splitlines():
         try:
             m = json.loads(line)
@@ -113,6 +124,9 @@ while events and sum(len(e['ct']) for e in events) > MAX_BYTES:
 
 os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
 with open(OUT, 'w') as fh:
-    json.dump({'v': 1, 'note': 'Sealed messages for The Landing. Only the owner’s devices can read them.', 'events': events}, fh, separators=(',', ':'))
-same = sorted(e['id'] for e in events) == live_ids
+    copy = {'v': 1, 'note': 'Sealed messages for The Landing. Only the owner’s devices can read them.'}
+    if CHECK: copy['relay'] = CHECK     # a check of the relay address, never the address
+    copy['events'] = events
+    json.dump(copy, fh, separators=(',', ':'))
+same = sorted(e['id'] for e in events) == live_ids and CHECK == live_check
 print(('unchanged' if same else 'changed') + f': +{added} new, {len(events)} kept ({sum(1 for g in keep_g if groups[g][0]["k"] == "s")} editions)')

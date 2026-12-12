@@ -17,7 +17,10 @@ page.js), and three small commands do the run's side of it:
   unpack    opens the sealed picture the page saved for that job (read back with read_asset) into an export folder.
   pack      seals the documents that collect changed, with the phone key, into a picture for the page to write back.
 
-The key never leaves the agent's sandbox, the private database and the owner's devices.
+The key never leaves the agent's sandbox, the private database and the owner's devices. Neither does the relay
+address the phone's taps travel on, which is made from the key. Since December 2026 that is a private address: the
+first one was also written in the site's public settings, so the phone moves to the new one as soon as the site's
+copy shows it has it (as a locked GitHub secret). collect reads both and says which one the phone is on ("address").
 
 Usage:
   landing_sync.py ask     --job-dir DIR
@@ -62,6 +65,11 @@ class Key:
         self.aes = AESGCM(b)
         self.fp = hashlib.sha256(b).hexdigest()[:8]
         self.topic = 'tl' + hashlib.sha256(('topic:' + raw).encode()).hexdigest()[:22]
+        # The private address (December 2026). The first one, above, was also written in the site's public settings, so
+        # the phone moves its taps to this one, which exists only where the key does and in the site's locked GitHub
+        # secret. The site shows it has it with this short check (never the address); the phone moves when it sees it.
+        self.topic2 = 'tl' + hashlib.sha256(('relay2:' + raw).encode()).hexdigest()[:30]
+        self.check = hashlib.sha256(('relay check:' + self.topic2).encode()).hexdigest()[:16]
 
 
 def read_key(path):
@@ -351,22 +359,26 @@ def merge(a, b):
 
 
 def fetch_envelopes(key, relay, site):
-    envs, notes = {}, []
-    code, body = get_retry(f'{relay}{key.topic}/json?poll=1&since=12h')
-    if code == 200:
-        for line in body.splitlines():
-            try:
-                m = json.loads(line)
-                if m.get('event') == 'message':
-                    e = json.loads(m.get('message') or '')
-                    if valid_env(e, key.fp): envs[e['id']] = e
-            except Exception: pass
-    else: notes.append(f'the relay did not answer ({code})')
+    """Everything sealed with this key that is still on the relay (both addresses: the phone moves from the first to
+    the private one) or in the site's copy. Also says whether the site's copy has the private address."""
+    envs, notes, private = {}, [], False
+    for topic in (key.topic2, key.topic):
+        code, body = get_retry(f'{relay}{topic}/json?poll=1&since=12h')
+        if code == 200:
+            for line in body.splitlines():
+                try:
+                    m = json.loads(line)
+                    if m.get('event') == 'message':
+                        e = json.loads(m.get('message') or '')
+                        if valid_env(e, key.fp): envs[e['id']] = e
+                except Exception: pass
+        elif f'the relay did not answer ({code})' not in notes: notes.append(f'the relay did not answer ({code})')
     code, body = get_retry(f'{site}data/sync.json?t={int(time.time())}', tries=3)
     if code == 200:
         try:
             newest = 0
-            for e in json.loads(body).get('events', []):
+            j = json.loads(body); private = isinstance(j, dict) and j.get('relay') == key.check
+            for e in j.get('events', []):
                 if valid_env(e, key.fp):
                     envs.setdefault(e['id'], e)
                     if e['k'] == 's': newest = max(newest, e['ts'])
@@ -374,7 +386,14 @@ def fetch_envelopes(key, relay, site):
             if days > 2.2: notes.append(f"the site's sealed copy last received an edition {days:.0f} days ago")
         except Exception: notes.append('the site\'s sealed copy was unreadable')
     elif code != 404: notes.append(f'the site\'s sealed copy did not answer ({code})')
-    return list(envs.values()), notes
+    return list(envs.values()), notes, private
+
+
+def site_has_private(key, site):
+    """True when the site's copy shows it has the private address, so the phone has moved its taps there."""
+    code, body = get_retry(f'{site}data/sync.json?t={int(time.time())}', tries=3)
+    try: return code == 200 and json.loads(body).get('relay') == key.check
+    except Exception: return False
 
 
 def open_groups(key, envs, kind):
@@ -395,7 +414,7 @@ def cmd_collect(a):
     cols, problems = export_problems(docs)
     if problems: print(json.dumps({'ok': False, 'problems': problems, 'collections': cols})); sys.exit(3)
     sync = copy.deepcopy(docs.get('meta/sync', {}).get('data', {})); folded = sync.get('folded', {}) if isinstance(sync.get('folded'), dict) else {}
-    envs, notes = fetch_envelopes(key, a.relay, a.site)
+    envs, notes, private = fetch_envelopes(key, a.relay, a.site)
     ops = []
     for g, raw in open_groups(key, envs, 'o'):
         try: o = json.loads(raw.decode())
@@ -445,7 +464,8 @@ def cmd_collect(a):
     kinds = {}
     for o in applied: kinds[o['p'].split('/')[0]] = kinds.get(o['p'].split('/')[0], 0) + 1
     json.dump(held, open(os.path.join(a.out, 'held.json'), 'w'), indent=1)
-    print(json.dumps({'ok': True, 'taps': len(applied), 'byPart': kinds, 'rejected': len(rejected), 'held': len(held), 'documentsToSave': len(manifest), 'notes': notes}))
+    print(json.dumps({'ok': True, 'taps': len(applied), 'byPart': kinds, 'rejected': len(rejected), 'held': len(held), 'documentsToSave': len(manifest), 'notes': notes,
+                      'address': 'private' if private else 'first'}))
 
 
 def cmd_publish(a):
@@ -496,7 +516,8 @@ def cmd_publish(a):
     summary['github'] = gh
     # Second way, only when the first one failed (or when asked): the relay, as before.
     if a.via == 'relay' or (a.via == 'both') or not gh['ok']:
-        left, code, rounds = post_all(f'{a.relay}{key.topic}', envs)
+        # To the address the phone listens on first: the private one once the site's copy has it, the first one before.
+        left, code, rounds = post_all(f'{a.relay}{key.topic2 if site_has_private(key, a.site) else key.topic}', envs)
         summary['relay'] = ({'ok': True, 'connections': rounds} if not left else
                             {'ok': False, 'sent': len(envs) - len(left), 'of': len(envs), 'connections': rounds,
                              'why': ('the relay turned every connection away: its daily limit for shared addresses was used up' if code == 429
