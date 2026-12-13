@@ -56,7 +56,7 @@
     const slots = [[30, 900], [31, 1150], [32, 400], [48, 300], [49, 220], [70, 650], [71, 800], [84, 120]];
     slots.forEach(([slot, steps]) => {
       if (off === 0 && slot * 15 > now.getHours() * 60 + now.getMinutes()) return;
-      rows.push({ slot: slot, steps: steps - off * 50, meters: Math.round((steps - off * 50) * 0.74), cal: Math.round((steps - off * 50) * 4.1) });
+      rows.push({ slot: slot, steps: steps - off * 50, meters: Math.round((steps - off * 50) * 0.74), cal: Math.round((steps - off * 50) * 41) });
     });
     return { d: d, rows: rows };
   }
@@ -276,7 +276,7 @@
       if (!inRange) { await wait(400); throw new DOMException('Connection failed for unknown reason.', 'NetworkError'); }
       await wait(40); this.connected = true;
       clearInterval(noteTimer);
-      noteTimer = setInterval(() => { stepsToday += 3; const m = Math.round(stepsToday * 0.74), k = Math.round(stepsToday * 0.41); send(pk(115, [18, stepsToday >> 16, stepsToday >> 8, stepsToday, k >> 16, k >> 8, k, m >> 16, m >> 8, m])); }, 1500);
+      noteTimer = setInterval(() => { stepsToday += 3; const m = Math.round(stepsToday * 0.74), k = Math.round(stepsToday * 41); send(pk(115, [18, stepsToday >> 16, stepsToday >> 8, stepsToday, k >> 16, k >> 8, k, m >> 16, m >> 8, m])); }, 1500);
       return server;
     },
     disconnect() { if (!this.connected) return; this.connected = false; stopAll(); device.dispatchEvent(new Event('gattserverdisconnected')); }

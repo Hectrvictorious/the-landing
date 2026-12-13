@@ -129,7 +129,9 @@
     note(p) {
       const kind = p[1];
       if (kind === NOTE.BATTERY) return { kind: kind, battery: { level: p[2], charging: p[3] === 1 } };
-      if (kind === NOTE.ACTIVITY) return { kind: kind, steps: be24(p, 2), kcal: Math.round(be24(p, 5) / 10), meters: be24(p, 8) };
+      /* the day's running totals. Calories come in calories, a thousandth of a kcal, at the same rate as the ring's
+         quarter-hour log (a few dozen a step). Read as tenths of a kcal, today came out a hundred times too high. */
+      if (kind === NOTE.ACTIVITY) return { kind: kind, steps: be24(p, 2), kcal: Math.round(be24(p, 5) / 1000), meters: be24(p, 8) };
       return { kind: kind };
     }
   };

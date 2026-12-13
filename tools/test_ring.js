@@ -39,8 +39,8 @@ t('what the ring says on its own', () => {
   // recorded: battery notices that arrived in the middle of other replies
   assert.deepStrictEqual(Ring.read.note(bytes('s\x0c\x15\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x94')), { kind: 12, battery: { level: 21, charging: false } });
   assert.deepStrictEqual(Ring.read.note(bytes('s\x0cd\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xe4')), { kind: 12, battery: { level: 100, charging: true } });
-  // the day's running totals: 12,345 steps, 456.7 kcal, 9,012 m
-  const live = Ring.packet(115, [18, 0x00, 0x30, 0x39, 0x00, 0x11, 0xd7, 0x00, 0x23, 0x34]);
+  // the day's running totals: 12,345 steps, 456,700 calories (456.7 kcal), 9,012 m
+  const live = Ring.packet(115, [18, 0x00, 0x30, 0x39, 0x06, 0xf7, 0xfc, 0x00, 0x23, 0x34]);
   assert.deepStrictEqual(Ring.read.note(live), { kind: 18, steps: 12345, kcal: 457, meters: 9012 });
   assert.deepStrictEqual(Ring.read.note(Ring.packet(115, [1])), { kind: 1 });
   same(Ring.build.find().slice(0, 4), [80, 0x55, 0xaa, 0]);
