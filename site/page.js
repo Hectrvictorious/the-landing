@@ -1210,7 +1210,8 @@
   const hm = min => { const m = Math.round(Number(min) || 0); return m < 60 ? m + ' m' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' m'; };
   function ringLine(x) {
     const b = [];
-    if (x.slept) b.push('slept ' + hm(x.slept) + (isNum(x.sleepStart) ? ' from ' + minuteClock(x.sleepStart) : '') + (x.score != null ? ', sleep score ' + x.score : ''));
+    if (x.slept) b.push('slept ' + hm(x.slept) + (isNum(x.sleepStart) ? ' from ' + minuteClock(x.sleepStart) : '') + (x.score != null ? ', sleep score ' + x.score : '') +
+      (isNum(x.deep) && isNum(x.rem) ? ', deep ' + hm(x.deep) + ', REM ' + hm(x.rem) : ''));
     if (x.rest) b.push('resting ' + x.rest);
     if (x.low && x.high) b.push(x.low + '–' + x.high + ' bpm');
     if (x.steps) b.push(Number(x.steps).toLocaleString('en-US') + ' steps');
@@ -1231,6 +1232,7 @@
     if (x.sleep && x.sleep.asleep > 0) {
       s.slept = x.sleep.asleep;
       if (isNum(x.sleep.start) && isNum(x.sleep.end)) { s.sleepStart = x.sleep.start; s.sleepEnd = x.sleep.end; s.awake = isNum(x.sleep.awake) ? x.sleep.awake : 0; }
+      if (isNum(x.sleep.deep) && isNum(x.sleep.rem)) { s.deep = x.sleep.deep; s.rem = x.sleep.rem; }
     }
     const o2 = (Array.isArray(x.spo2) ? x.spo2 : []).map(p => p && p[1]).filter(v => v >= 70 && v <= 100);
     if (o2.length) s.o2 = Math.round(avgOf(o2));
@@ -1240,7 +1242,8 @@
     return s;
   }
   /* the ring's days, by date, each boiled down to rest, low, high, steps, meters and, when the ring gave them, slept,
-     o2, hrv, and the night's start, end and minutes awake, with its sleep score and bedtime worked out below */
+     o2, hrv, and the night's start, end, minutes awake and minutes of deep and REM sleep, with its sleep score and
+     bedtime worked out below */
   function ringDays() {
     const out = {};
     if (window.LandingApp) { const d = ringStore().days; Object.keys(d).forEach(k => { const s = d[k] && d[k].sum; if (validYMD(k) && s && typeof s === 'object') out[k] = s; }); }
@@ -1321,15 +1324,21 @@
   const USUAL_DAYS = 5;          // days of history before the card compares anything with his usual (as on the Health page)
   /* what the card follows, in order. near: a change too small to mention. whole: only whole days count (not today's
      steps so far). quiet: charted, but left out of the sentence (the score moves with the sleep and bedtime it is made
-     of). tag: a word after the newest value. zero: 0 is a value, not a gap. Bedtime is minutes from noon the day
-     before (scoreNights). */
+     of). downOnly: the sentence mentions it only when it runs below the usual. night: it belongs to the night that
+     ended that morning. soFar: false keeps it out of the first week's averages. tag: a word after the newest value.
+     zero: 0 is a value, not a gap. Bedtime is minutes from noon the day before (scoreNights).
+     Deep and REM sleep: Josh chose on December 16, 2026 to see them beside the score, not in it. They are the ring's
+     roughest numbers (stage minutes are rough on every wearable, and no COLMI ring has been tested against a sleep
+     lab), so they are compared only with his own usual, and the card speaks up only when they run below it. */
   const HW = [
-    { k: 'score', name: 'Sleep score', lc: 'sleep score', bars: true, top: 100, quiet: true, zero: true, fmt: v => String(Math.round(v)), tag: scoreWord, near: d => Math.abs(d) < 8, up: 'higher sleep scores', down: 'lower sleep scores' },
-    { k: 'slept', name: 'Sleep', lc: 'sleep', bars: true, top: 540, fmt: hm, near: d => Math.abs(d) < 30, up: 'more sleep', down: 'less sleep' },
-    { k: 'bed', name: 'Fell asleep', lc: 'bedtime', fmt: v => minuteClock(v - 720), near: d => Math.abs(d) < 30, up: 'later bedtimes', down: 'earlier bedtimes' },
+    { k: 'score', name: 'Sleep score', lc: 'sleep score', bars: true, top: 100, quiet: true, zero: true, night: true, fmt: v => String(Math.round(v)), tag: scoreWord, near: d => Math.abs(d) < 8, up: 'higher sleep scores', down: 'lower sleep scores' },
+    { k: 'slept', name: 'Sleep', lc: 'sleep', bars: true, top: 540, night: true, fmt: hm, near: d => Math.abs(d) < 30, up: 'more sleep', down: 'less sleep' },
+    { k: 'bed', name: 'Fell asleep', lc: 'bedtime', night: true, fmt: v => minuteClock(v - 720), near: d => Math.abs(d) < 30, up: 'later bedtimes', down: 'earlier bedtimes' },
+    { k: 'deep', name: 'Deep sleep', lc: 'deep sleep', bars: true, top: 120, zero: true, night: true, downOnly: true, soFar: false, fmt: hm, near: (d, u) => Math.abs(d) < Math.max(15, u * 0.2), up: 'more deep sleep', down: 'less deep sleep' },
+    { k: 'rem', name: 'REM sleep', lc: 'REM sleep', bars: true, top: 120, zero: true, night: true, downOnly: true, soFar: false, fmt: hm, near: (d, u) => Math.abs(d) < Math.max(15, u * 0.2), up: 'more REM sleep', down: 'less REM sleep' },
     { k: 'rest', name: 'Resting heart rate', lc: 'resting heart rate', fmt: v => Math.round(v) + ' bpm', near: d => Math.abs(d) < 3, up: 'a higher resting heart rate', down: 'a lower resting heart rate' },
     { k: 'steps', name: 'Steps', lc: 'steps', bars: true, whole: true, top: 2000, fmt: v => Math.round(v).toLocaleString('en-US'), near: (d, u) => Math.abs(d) < u * 0.2, up: 'more steps', down: 'fewer steps' },
-    { k: 'hrv', name: 'HRV', lc: 'HRV', fmt: v => Math.round(v) + ' ms', near: (d, u) => Math.abs(d) < u * 0.15, up: 'a higher HRV', down: 'a lower HRV' }
+    { k: 'hrv', name: 'HRV', lc: 'HRV', soFar: false, fmt: v => Math.round(v) + ' ms', near: (d, u) => Math.abs(d) < u * 0.15, up: 'a higher HRV', down: 'a lower HRV' }
   ];
   const hwVal = (days, d, m) => { const v = days[d] ? Number(days[d][m.k]) : NaN; return isFinite(v) && (v > 0 || (v === 0 && m.zero)) ? v : null; };
   /* the last three days (steps: the three whole days before today) against the middle of the fourteen before them */
@@ -1340,29 +1349,36 @@
     for (let i = 3; i < 17; i++) { const v = hwVal(days, addDays(end, -i), m); if (v != null) base.push(v); }
     const usual = base.length >= USUAL_DAYS ? midOf(base) : null;
     if (usual == null || recent.length < 2) return { usual: usual, dir: '' };
-    const now = avgOf(recent);
-    return { usual: usual, now: now, dir: m.near(now - usual, usual) ? 'near' : now > usual ? 'up' : 'down' };
+    const now = avgOf(recent), dir = m.near(now - usual, usual) ? 'near' : now > usual ? 'up' : 'down';
+    return { usual: usual, now: now, dir: m.downOnly && dir === 'up' ? '' : dir };
   }
   /* the plain statement at the top of the card, and one small idea to go with it */
   function hwSaid(days, rows) {
     const known = rows.filter(r => r.t.dir && !r.m.quiet), off = known.filter(r => r.t.dir !== 'near');
     const has = (k, d) => off.some(r => r.m.k === k && r.t.dir === d);
     const bed = rows.find(r => r.m.k === 'bed');
+    /* the words for these rows, with deep and REM sleep in one phrase when both say the same */
+    const words = (list, both, phrase, say) => list.filter(r => !(both && r.m.k === 'rem')).map(r => (both && r.m.k === 'deep' ? phrase : say(r)));
     if (off.length) {
-      return { head: 'Lately: ' + andList(off.map(r => (r.t.dir === 'up' ? r.m.up : r.m.down))) + ' than usual.',
+      const both = has('deep', 'down') && has('rem', 'down');
+      return { head: 'Lately: ' + andList(words(off, both, 'less deep and REM sleep', r => (r.t.dir === 'up' ? r.m.up : r.m.down))) + ' than usual.',
         idea: has('slept', 'down') ? 'An earlier night tonight would help most.'
           : has('bed', 'up') ? 'Falling asleep near your usual ' + bed.m.fmt(bed.t.usual) + ' tonight would help most.'
+          : has('deep', 'down') || has('rem', 'down') ? 'A steady bedtime helps deep and REM sleep. Late meals and drinks show up here too.'
           : has('rest', 'up') || has('hrv', 'down') ? 'An easier day helps. Short nights, stress, late meals and drinks all show up here.'
           : has('steps', 'down') ? 'A short walk today would help.'
           : 'Nice. Keep it going.' };
     }
-    if (known.length) return { head: 'A steady stretch: ' + andList(known.map(r => r.m.lc)) + (known.length > 1 ? ' all' : '') + ' near your usual.', idea: '' };
+    if (known.length) {
+      const names = words(known, known.some(r => r.m.k === 'deep') && known.some(r => r.m.k === 'rem'), 'deep and REM sleep', r => r.m.lc);
+      return { head: 'A steady stretch: ' + andList(names) + (names.length > 1 ? ' all' : '') + ' near your usual.', idea: '' };
+    }
     /* not enough days yet for a usual: the days so far, on average */
     const t = todayYMD(), parts = [];
     let n = 0;
     for (let i = 0; i < 7; i++) if (days[addDays(t, -i)] && ringLine(days[addDays(t, -i)])) n++;
     if (n < 2) return { head: '', idea: '' };
-    rows.filter(r => r.m.k !== 'hrv' && !r.m.quiet).forEach(r => {
+    rows.filter(r => r.m.soFar !== false && !r.m.quiet).forEach(r => {
       const v = []; for (let i = r.m.whole ? 1 : 0; i < 7; i++) { const x = hwVal(days, addDays(t, -i), r.m); if (x != null) v.push(x); }
       if (!v.length) return;
       const a = avgOf(v);
@@ -1408,7 +1424,7 @@
     for (let i = 0; i < 7; i++) {
       const d = addDays(t, -i), v = hwVal(days, d, m);
       if (v == null) continue;
-      const when = m.k === 'slept' || m.k === 'score' || m.k === 'bed' ? (i === 0 ? 'last night' : fWeekday.format(asDate(addDays(d, -1))) + ' night')
+      const when = m.night ? (i === 0 ? 'last night' : fWeekday.format(asDate(addDays(d, -1))) + ' night')
         : i === 0 ? (m.k === 'steps' ? 'today so far' : 'today') : i === 1 ? 'yesterday' : fWeekday.format(asDate(d));
       return { v: v, when: when, d: d };
     }

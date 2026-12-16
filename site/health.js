@@ -94,7 +94,7 @@
       for (const k of Object.keys(H.days)) {
         const m = summary(k);
         H.days[k].sum = { rest: m.rest, low: m.low, high: m.high, steps: m.steps, meters: Math.round(m.meters) };
-        if (m.sleep) Object.assign(H.days[k].sum, { slept: m.sleep.asleep, sleepStart: m.sleep.start, sleepEnd: m.sleep.end, awake: m.sleep.awake });
+        if (m.sleep) Object.assign(H.days[k].sum, { slept: m.sleep.asleep, sleepStart: m.sleep.start, sleepEnd: m.sleep.end, awake: m.sleep.awake, deep: m.sleep.deep, rem: m.sleep.rem });
         if (m.o2) H.days[k].sum.o2 = m.o2.avg;
         if (m.kcal) H.days[k].sum.kcal = m.kcal;
         if (m.hrv) H.days[k].sum.hrv = m.hrv.avg;

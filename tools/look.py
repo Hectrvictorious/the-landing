@@ -121,12 +121,13 @@ def pretend(today, hour=10):
     # the ring's last ten days, the way the Health page keeps them on the phone (a night's start is minutes from that
     # day's midnight, so an evening start is negative)
     ring_days = {}
-    for i, (slept, rest, steps, hrv, start, awake) in enumerate([
-            (402, 58, 6400, 41, -75, 8), (431, 57, 8100, 44, -50, 12), (385, 60, 5200, 38, -20, 22), (455, 56, 9400, 47, -90, 6), (410, 58, 7000, 42, -60, 10),
-            (398, 59, 6100, 40, -40, 15), (440, 57, 8800, 45, -70, 9), (372, 61, 4300, 36, 10, 28), (366, 62, 5600, 35, 25, 31), (390, 61, 2100, 37, 5, 18)]):
+    for i, (slept, rest, steps, hrv, start, awake, deep, rem) in enumerate([
+            (402, 58, 6400, 41, -75, 8, 88, 92), (431, 57, 8100, 44, -50, 12, 96, 101), (385, 60, 5200, 38, -20, 22, 81, 84), (455, 56, 9400, 47, -90, 6, 104, 110),
+            (410, 58, 7000, 42, -60, 10, 90, 95), (398, 59, 6100, 40, -40, 15, 86, 90), (440, 57, 8800, 45, -70, 9, 99, 104), (372, 61, 4300, 36, 10, 28, 66, 80),
+            (366, 62, 5600, 35, 25, 31, 62, 77), (390, 61, 2100, 37, 5, 18, 70, 88)]):
         n = -(9 - i)
         ring_days[D(n)] = {'sum': {'slept': slept, 'rest': rest, 'low': rest - 6, 'high': 128 + i, 'steps': steps, 'meters': int(steps * 0.78), 'hrv': hrv,
-                                   'sleepStart': start, 'sleepEnd': start + slept + awake, 'awake': awake}}
+                                   'sleepStart': start, 'sleepEnd': start + slept + awake, 'awake': awake, 'deep': deep, 'rem': rem}}
     ring = {'v': 1, 'days': ring_days, 'device': {'name': 'R02_A1B2', 'synced': int(datetime.datetime.combine(today, datetime.time(hour, 0), ET).timestamp() * 1000) - 600000}, 'prefs': {}}
     return docs, ring
 
