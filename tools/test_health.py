@@ -174,10 +174,12 @@ def week_card(browser, base, shots=''):
     t = datetime.date.fromisoformat(today)
     ago = lambda i: (t - datetime.timedelta(days=i)).isoformat()
 
-    def history(n, short_sleep=False, look=None):
+    def history(n, short_sleep=False, look=None, start=None):
+        """start: when each night began, in minutes from that day's midnight (i nights ago -> minutes), as Health keeps it"""
         days = {}
         for i in range(n):
             s = {'rest': 58, 'low': 52, 'high': 130, 'steps': 2500 if i == 0 else 8000, 'meters': 6000, 'slept': 330 if short_sleep and i < 3 else 420, 'hrv': 45}
+            if start: s.update(sleepStart=start(i), sleepEnd=start(i) + s['slept'] + 10, awake=10)
             days[ago(i)] = {'sum': s}
         r = {'v': 1, 'days': days, 'device': {'name': 'COLMI Ring 2', 'synced': 1765300000000}}
         if look: r['look'] = look
@@ -237,6 +239,41 @@ def week_card(browser, base, shots=''):
     check('After about a week' in card(page).locator('.hw-idea').inner_text() and card(page).locator('.hw-usual').count() == 0, 'and when it starts comparing; no usual drawn yet')
     ctx.close()
 
+    # the sleep score and the time sleep began: three nights two hours later than the usual 11 PM
+    ctx, page, errors = open_card(history(17, start=lambda i: 60 if i < 3 else -60))
+    c = card(page)
+    check(c.locator('.hw-head').inner_text() == 'Lately: later bedtimes than usual.', 'three late nights: the card says later bedtimes than usual (' + c.locator('.hw-head').inner_text() + ')')
+    check(c.locator('.hw-idea').inner_text() == 'Falling asleep near your usual 11:00 PM tonight would help most.', 'with the usual time as the idea (' + c.locator('.hw-idea').inner_text() + ')')
+    names = [x.strip() for x in c.locator('.hw-n').all_inner_texts()]
+    check(names == ['Sleep score', 'Sleep', 'Fell asleep', 'Resting heart rate', 'Steps', 'HRV'], 'a chart for the sleep score first, and one for when sleep began after sleep (' + ', '.join(names) + ')')
+    vals = c.locator('.hw-k').all_inner_texts()
+    check('66 OK, last night' in vals[0] and 'usual 88' in vals[0], 'the score with its word and the usual score (' + vals[0].replace('\n', ' ') + ')')
+    notes = c.locator('.hw-note').all_inner_texts()
+    check(len(notes) == 2 and notes[0] == 'Last night: hours 38 of 50, steady bedtime 8 of 30, wake-ups 20 of 20.', 'under the score, what last night was made of (' + (notes[0] if notes else '') + ')')
+    check('1:00 AM last night' in vals[2] and 'usual 11:00 PM' in vals[2], 'when sleep began, and the usual time (' + vals[2].replace('\n', ' ') + ')')
+    check(len(notes) == 2 and notes[1] == 'Past 7 nights: you fell asleep between 11:00 PM and 1:00 AM, 2 h 00 m apart.', 'and under it, how far the week\'s bedtimes spread (' + (notes[1] if len(notes) > 1 else '') + ')')
+    check(c.locator('.hw-day').inner_text().startswith('Today: slept 7 h 00 m from 1:00 AM, sleep score 66 · resting 58'), "today's line says when sleep began, and the score (" + c.locator('.hw-day').inner_text()[:80] + ')')
+    bars = c.locator('.hw-c').first.locator('.hw-bar').count()
+    check(bars == 7, 'a score bar for each of the seven nights (' + str(bars) + ')')
+    if shots: c.screenshot(path=os.path.join(shots, 'card-sleep-score.png'))
+    check(not errors, 'no errors drawing the sleep score' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+    ctx.close()
+
+    ctx, page, errors = open_card(history(17, start=lambda i: -60), scheme='dark')
+    c = card(page)
+    check(c.locator('.hw-head').inner_text() == 'A steady stretch: sleep, bedtime, resting heart rate, steps and HRV all near your usual.', 'a steady bedtime counts in the steady stretch (' + c.locator('.hw-head').inner_text() + ')')
+    vals = c.locator('.hw-k').all_inner_texts()
+    check('88 High, last night' in vals[0], '7 hours asleep at the usual time scores 88, High (' + vals[0].replace('\n', ' ') + ')')
+    check(c.locator('.hw-note').all_inner_texts()[-1] == 'Past 7 nights: you fell asleep at about 11:00 PM each time.', 'the same time every night says so')
+    if shots: c.screenshot(path=os.path.join(shots, 'card-sleep-score-dark.png'))
+    ctx.close()
+
+    ctx, page, errors = open_card(history(3, start=lambda i: -30))
+    head = card(page).locator('.hw-head').inner_text()
+    check(head == 'So far: 7 h 00 m of sleep a night, falling asleep around 11:30 PM, resting heart rate 58 bpm and 8,000 steps a day.', 'with three nights, the time sleep began joins the days so far (' + head + ')')
+    check(card(page).locator('.hw-n', has_text='Sleep score').count() == 0, 'and no score until a night has three before it')
+    ctx.close()
+
     # inside Claude: the days the phone sent
     sent = dict(edition, docs=dict(edition['docs']))
     for i in range(16):
@@ -245,7 +282,10 @@ def week_card(browser, base, shots=''):
     ctx, page, errors = open_card({'v': 1, 'days': {}}, ed=sent, inside=True)
     page.wait_for_function('() => !!document.querySelector("#ciRg + .card .hw-head")', timeout=10000)
     c = card(page)
-    check(c.locator('.hw-head').inner_text() == 'Lately: less sleep than usual.' and c.locator('.hw-c svg').count() == 3, 'inside Claude, the same sentence and charts from the days the phone sent (' + c.locator('.hw-head').inner_text() + ')')
+    check(c.locator('.hw-head').inner_text() == 'Lately: less sleep than usual.' and c.locator('.hw-c svg').count() == 5, 'inside Claude, the same sentence and charts from the days the phone sent (' + c.locator('.hw-head').inner_text() + ')')
+    vals = c.locator('.hw-k').all_inner_texts()
+    check('69 OK, last night' in vals[0] and 'usual 88' in vals[0] and '11:00 PM last night' in vals[2], 'and the same sleep score and bedtime (' + ' | '.join(v.replace('\n', ' ') for v in vals[:3]) + ')')
+    check(c.locator('.hw-note').first.inner_text() == 'Last night: hours 19 of 50, steady bedtime 30 of 30, wake-ups 20 of 20.', 'with what the score was made of')
     check(not errors, 'no errors with the week inside Claude' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
     ctx.close()
 
@@ -567,6 +607,57 @@ def main():
         check(page.evaluate('(() => { const H = window.LandingHealth, d = Object.keys(H.history().days).sort(); return H.summary(d[d.length - 1]).rest; })()') is None, 'but two readings in a day are not enough to call one resting')
         check(not errors, 'no errors with a half-hourly log' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
+
+        # ---------- the sleep score, and how steady bedtime is ----------
+        # Eastern time on both pages, so Health's days (the phone's own clock) are the card's days
+        sctx = browser.new_context(viewport={'width': 412, 'height': 915}, device_scale_factor=2, timezone_id='America/New_York')
+        sctx.add_init_script('window.__LANDING_TEST__ = ' + json.dumps({'noSW': True}) + '; window.__MOCK_RING__ = {};\n' + MOCK)
+        page = sctx.new_page(); errors = []
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(base + 'health.html'); page.wait_for_function('() => !!window.LandingHealth')
+        nights = '''(n => {
+          const pad = x => String(x).padStart(2, '0'), ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+          const days = {};
+          for (let i = 0; i <= n; i++) {
+            const d = new Date(); d.setDate(d.getDate() - i);
+            /* stages: light 2, deep 3, REM 4, awake 5. Every night 11 PM, 7 hours asleep, 10 minutes awake; the last one
+               began at 12:30 AM, 5 h 30 m asleep, 25 minutes awake */
+            days[ymd(d)] = i === 0 ? { sleep: { start: 30, end: 385, st: [[2, 150], [3, 60], [5, 25], [4, 60], [2, 60]] } }
+              : { sleep: { start: -60, end: 370, st: [[2, 200], [3, 80], [5, 10], [4, 70], [2, 70]] } };
+          }
+          localStorage.setItem('tl.ring', JSON.stringify({ v: 1, days: days, device: { id: 'x', name: 'COLMI Ring 2', ok: 1 } }));
+        })'''
+        page.evaluate(nights + '(10)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        page.wait_for_selector('#sleepScore', state='visible', timeout=5000)
+        sc = page.inner_text('#sleepScore')
+        check(sc == 'Sleep score 48, Low. Hours 19 of 50, steady bedtime 15 of 30, wake-ups 14 of 20.', 'Health gives last night a sleep score, its word, and what it was made of (' + sc + ')')
+        st = page.inner_text('#sleepSteady')
+        check(st == 'You fell asleep 1 h 30 m later than usual. Past 7 nights: you fell asleep between 11:00 PM and 12:30 AM, 1 h 30 m apart.', 'how far from the usual time sleep began, and how far the week\'s bedtimes spread (' + st + ')')
+        week = page.inner_text('#days')
+        check('slept 5 h 30 m, score 48' in week and 'slept 7 h 00 m, score 88' in week, 'This week gives each night its score (' + week.replace('\n', ' ')[:100] + ')')
+        if a.shots: page.locator('#sleepBox').screenshot(path=os.path.join(a.shots, 'health-sleep-score.png'))
+        page.wait_for_function("() => Object.values(JSON.parse(localStorage.getItem('tl.ring') || '{}').days || {}).some(d => d.sum && d.sum.sleepStart != null)", timeout=5000)
+        kept = page.evaluate("JSON.parse(localStorage.getItem('tl.ring'))")
+        last = kept['days'][max(kept['days'])]['sum']
+        check(last.get('slept') == 330 and last.get('sleepStart') == 30 and last.get('sleepEnd') == 385 and last.get('awake') == 25, "Health keeps when each night began and ended, and the minutes awake, for the card (" + json.dumps(last) + ')')
+        # the card, from what Health kept, gives the same score
+        docs, edition, _, key, _ = landing_seed()
+        cctx = browser.new_context(viewport={'width': 412, 'height': 915}, timezone_id='America/New_York')
+        cctx.add_init_script(seed_script(key, edition, kept))
+        cpage = cctx.new_page(); cerr = []
+        cpage.on('pageerror', lambda e: cerr.append(str(e)))
+        cpage.goto(base + 'index.html#checkin'); cpage.wait_for_selector('#ciRg + .card .hw-k', timeout=10000)
+        cv = cpage.locator('#ciRg + .card .hw-k').first.inner_text()
+        cn = cpage.locator('#ciRg + .card .hw-note').first.inner_text()
+        check('48 Low, last night' in cv and cn == 'Last night: hours 19 of 50, steady bedtime 15 of 30, wake-ups 14 of 20.', 'and the Health card gives the same score from what Health kept (' + cv.replace('\n', ' ') + ' / ' + cn + ')')
+        check(not cerr, 'no errors on the card' + ('' if not cerr else ': ' + ' | '.join(cerr[:3])))
+        cctx.close()
+        page.evaluate(nights + '(1)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        page.wait_for_selector('#sleepScore', state='visible', timeout=5000)
+        check(page.inner_text('#sleepScore') == 'Your sleep score starts after 2 more nights with the ring.', 'with one night before it, Health says when the score starts (' + page.inner_text('#sleepScore') + ')')
+        check(page.is_hidden('#sleepSteady'), 'and says nothing about bedtimes yet')
+        check(not errors, 'no errors scoring sleep' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        sctx.close()
 
         # ---------- a ring with no temperature sensor and an older firmware with no HRV ----------
         ctx, page, errors = open_page(browser, base, {'noTemp': True, 'noHrv': True})

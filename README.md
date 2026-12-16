@@ -120,16 +120,18 @@ which is why this page lives only here.
   stays connected while the app is open, and Chrome asks to pick it once each time the app opens, not each time
   Health does. Live heart rate stops while Health is closed. The frame uses the main page's engine (`app.js` steps
   aside), so the two never sync at once. The app icon's Health shortcut opens `./#health`, the same thing.
-- The Health card at the top of Check in shows how things are going before Health is opened: one plain sentence on
-  how the last three days compare with the usual (the middle of the fourteen days before them, once there are five;
-  sleep within half an hour, resting heart rate within 3 beats, steps within a fifth and HRV within 15% count as
-  usual), one small idea when something is off, what Health found worth a look about last night (Health keeps the
-  same words in this phone's storage), and a chart of the last seven days for sleep, resting heart rate, steps and
-  HRV with the usual as a dashed line. A tap on a day shows that day's numbers. Health keeps a short summary of every
-  day it holds for this. When Chrome already knows the ring, the app starts Health out of sight as it opens, and
-  Health reads the ring once quietly (no live reading, no chooser, no retries until Health is opened), then tells the
-  page it saved, so the card has this morning's numbers. It reads again when the app comes back to the front and the
-  last read is more than ten minutes old. Inside Claude the card draws the same from the days the phone sent.
+- The Health card at the top of Check in shows how things are going before Health is opened: one plain sentence on how
+  the last three days compare with the usual (the middle of the fourteen days before them, once there are five; sleep
+  and bedtime within half an hour, resting heart rate within 3 beats, steps within a fifth and HRV within 15% count as
+  usual), one small idea when something is off, what Health found worth a look about last night (Health keeps the same
+  words in this phone's storage), and a chart of the last seven days for the sleep score, sleep, the bedtime (when
+  sleep began), resting heart rate, steps and HRV with the usual as a dashed line. Under the score: what last night's
+  was made of; under the bedtime: how far the week's bedtimes spread. A tap on a day shows that day's numbers. Health
+  keeps a short summary of every day it holds for this. When Chrome already knows the ring, the app starts Health out
+  of sight as it opens, and Health reads the ring once quietly (no live reading, no chooser, no retries until Health
+  is opened), then tells the page it saved, so the card has this morning's numbers. It reads again when the app comes
+  back to the front and the last read is more than ten minutes old. Inside Claude the card draws the same from the
+  days the phone sent.
 
 - It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
   15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each
@@ -139,9 +141,17 @@ which is why this page lives only here.
   request (`BC 27 01 00 FF 00 FF` for sleep, `BC 2A …` for blood oxygen), one long answer in several pieces. The
   layouts are Gadgetbridge's, which the open-ring project (https://github.com/gabrielbsandim/open-ring) checked
   on a COLMI Ring 2 against the QRing app. Each night is filed under the day it ended and shown as a timeline of its
-  stages (deep, light, REM, awake) with each one's total. The first time a ring says it doesn't check blood oxygen
+  stages (deep, light, REM, awake) with each one's total, a sleep score and how far the bedtimes of the last seven
+  nights spread. The first time a ring says it doesn't check blood oxygen
   by itself (`2C 01`), the page turns that on (`2C 02 01`), as the maker's app offers to; The ring can turn it off,
   and the page remembers the choice.
+- The sleep score (0 to 100) is built the way Apple's is, from the three parts Apple names, with The Landing's own
+  counting (Apple doesn't publish its own): hours asleep 50 points (all from 8 hours, none at 4 hours or less), a
+  steady bedtime 30 (all within half an hour of the usual, the middle of up to 14 nights before; none at 2 h 30 m
+  away; a night needs 3 nights before it) and wake-ups 20 (all with 10 minutes awake or less, none at an hour; rings
+  miss short wake-ups, so this part runs high). The words are Apple's: Very low up to 40, Low up to 60, OK up to 80,
+  High up to 95, Very high above. Health (`sleepScore`) and the card (`sleepScoreOf` in `page.js`) count it the same
+  way from the same nights, so the two always agree.
 - Blood oxygen on demand asks the way QRing does (`69 03 25`) and, if 40 seconds bring no number, once more the plain
   way other COLMI clients use (`69 03 01`); the way that worked is asked first next time. Everything the ring sends
   during the last try is kept under Ring details, so **Copy the details for Claude** shows what a ring that still says

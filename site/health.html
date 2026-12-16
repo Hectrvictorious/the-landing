@@ -7,7 +7,7 @@
 <meta name="description" content="Heart rate, steps, sleep and blood oxygen from your ring.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261213T134934">
+<meta name="landing-build" content="20261216T175501">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -116,6 +116,8 @@ p { margin: 0; }
 .h3 { font-family: var(--font-display); font-weight: 600; font-size: 17px; margin: 6px 0 0; color: var(--ink); line-height: 1.2; }
 .sleep-top { font-family: var(--font-ui); font-size: 14px; color: var(--ink-2); display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .sleep-top b { font-family: var(--font-display); font-weight: 700; font-size: 28px; line-height: 1.1; color: var(--ink); }
+.sleep-score { margin: 0; font-family: var(--font-ui); font-size: 15px; line-height: 1.4; color: var(--ink-2); }
+.sleep-score b { font-family: var(--font-display); font-weight: 700; font-size: 18px; color: var(--ink); }
 .hyp { height: 114px; }
 .set input[type=text] { font-size: 16px; min-height: 44px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); padding: 6px 10px; width: 14em; max-width: 100%; }
 .flags summary { font-family: var(--font-display); font-weight: 600; font-size: 16px; color: var(--ink-2); cursor: pointer; min-height: 44px; display: flex; align-items: center; }
@@ -239,8 +241,10 @@ p { margin: 0; }
     <p class="meta" id="sleepNone">Connect your ring to read its sleep.</p>
     <div class="sleep" id="sleepBox" hidden>
       <div class="sleep-top"><b id="sleepTotal">–</b><span id="sleepSpan"></span></div>
+      <p class="sleep-score" id="sleepScore" hidden></p>
       <div class="fig hyp"><svg id="sleepChart" role="img" tabindex="0" aria-label="Sleep stages"></svg><div class="tip" id="tipSleep" hidden></div></div>
       <div class="legend" id="sleepKey"></div>
+      <p class="meta" id="sleepSteady" hidden></p>
     </div>
     <h3 class="h3">Heart rate and steps</h3>
     <div class="legend" id="legend" hidden><span><i class="key k-line"></i>The ring's log</span><span><i class="key k-dot"></i>Live readings</span></div>

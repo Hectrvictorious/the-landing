@@ -94,7 +94,7 @@
       for (const k of Object.keys(H.days)) {
         const m = summary(k);
         H.days[k].sum = { rest: m.rest, low: m.low, high: m.high, steps: m.steps, meters: Math.round(m.meters) };
-        if (m.sleep) H.days[k].sum.slept = m.sleep.asleep;
+        if (m.sleep) Object.assign(H.days[k].sum, { slept: m.sleep.asleep, sleepStart: m.sleep.start, sleepEnd: m.sleep.end, awake: m.sleep.awake });
         if (m.o2) H.days[k].sum.o2 = m.o2.avg;
         if (m.kcal) H.days[k].sum.kcal = m.kcal;
         if (m.hrv) H.days[k].sum.hrv = m.hrv.avg;
@@ -987,7 +987,57 @@
       sp.appendChild(document.createTextNode(st[1] + ' ' + durText(m[st[0]])));
       key.appendChild(sp);
     });
+    /* the night's score, what it was made of, and how steady bedtime has been */
+    const sc = sleepScore(s), sb = $('sleepScore'), bits = [];
+    sb.textContent = '';
+    if (sc && sc.score != null) {
+      sb.appendChild(el('b', null, 'Sleep score ' + sc.score));
+      sb.appendChild(document.createTextNode(', ' + scoreWord(sc.score) + '. Hours ' + sc.hours + ' of 50, steady bedtime ' + sc.steady + ' of 30, wake-ups ' + sc.wake + ' of 20.'));
+      const e = Math.round(sc.early), by = Math.abs(e) < 60 ? Math.abs(e) + ' minutes' : durText(Math.abs(e));
+      bits.push(Math.abs(e) < 15 ? 'You fell asleep close to your usual time.' : 'You fell asleep ' + by + (e > 0 ? ' earlier' : ' later') + ' than usual.');
+    } else if (sc) {
+      const more = SCORE_BEFORE - sc.learning;
+      sb.textContent = 'Your sleep score starts after ' + more + ' more night' + (more === 1 ? '' : 's') + ' with the ring.';
+    }
+    sb.hidden = !sc;
+    const week = bedWeek(s);
+    if (week) bits.push(week);
+    $('sleepSteady').textContent = bits.join(' ');
+    $('sleepSteady').hidden = !bits.length;
     drawSleep(m);
+  }
+
+  /* ---------- the sleep score ----------
+     The same score The Landing's Health card shows (page.js, sleepScoreOf), worked out the same way from the same
+     nights, built the way Apple's is and named with Apple's words:
+     - hours slept, 50 points: all of them from 8 hours asleep, none at 4 hours or less, in a straight line between;
+     - a steady bedtime, 30: all of them within half an hour of the usual (the middle of up to 14 nights before), none
+       at 2 h 30 m or more away; a night needs 3 nights before it to have a score;
+     - wake-ups, 20: all of them with 10 minutes awake or less, none at an hour. Rings miss many short wake-ups, so this
+       part runs high.
+     Very low up to 40, Low up to 60, OK up to 80, High up to 95, Very high above that. */
+  const SCORE_BEFORE = 3;
+  const scoreWord = v => (v > 95 ? 'Very high' : v > 80 ? 'High' : v > 60 ? 'OK' : v > 40 ? 'Low' : 'Very low');
+  const share = (most, f) => Math.round(most * Math.min(1, Math.max(0, f)));
+  const clockAt = min => clockText(((Math.round(min) % 1440) + 1440) % 1440);
+  function sleepScore(s) {
+    const m = sleepOf(H.days[s]);
+    if (!m) return null;
+    const before = [];
+    for (let i = 1; i <= 14; i++) { const n = sleepOf(H.days[addDays(s, -i)]); if (n) before.push(n.start); }
+    if (before.length < SCORE_BEFORE) return { learning: before.length };
+    const usual = median(before), off = Math.abs(m.start - usual);
+    const hours = share(50, (m.asleep - 240) / 240), steady = share(30, 1 - (off - 30) / 120), wake = share(20, 1 - (m.awake - 10) / 50);
+    return { score: hours + steady + wake, hours: hours, steady: steady, wake: wake, usual: usual, early: usual - m.start };
+  }
+  /* how far the bedtimes of the seven nights up to this one spread, once there are three (the card says the same) */
+  function bedWeek(s) {
+    const v = [];
+    for (let i = 0; i < 7; i++) { const n = sleepOf(H.days[addDays(s, -i)]); if (n) v.push(n.start); }
+    if (v.length < 3) return '';
+    const lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
+    return hi - lo < 10 ? 'Past 7 nights: you fell asleep at about ' + clockAt(lo) + ' each time.'
+      : 'Past 7 nights: you fell asleep between ' + clockAt(lo) + ' and ' + clockAt(hi) + ', ' + durText(hi - lo) + ' apart.';
   }
   function drawSleep(m) {
     const svg = $('sleepChart'); svg.textContent = '';
@@ -1038,11 +1088,12 @@
     box.dataset.day = todayS(); box.dataset.later = ''; box.textContent = '';
     const t = todayS();
     for (let i = 0; i < 7; i++) {
-      const s = addDays(t, -i), m = summary(s);
+      const s = addDays(t, -i), m = summary(s), sc = m.sleep ? sleepScore(s) : null;
       const b = el('button', 'drow' + (s === S.sel ? ' on' : ''));
       b.type = 'button'; b.setAttribute('aria-pressed', s === S.sel ? 'true' : 'false');
       b.appendChild(el('span', 'dn', dayName(s)));
-      b.appendChild(el('span', 'dv', (m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate') + (m.sleep ? ' · slept ' + durText(m.sleep.asleep) : '') +
+      b.appendChild(el('span', 'dv', (m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate') +
+        (m.sleep ? ' · slept ' + durText(m.sleep.asleep) + (sc && sc.score != null ? ', score ' + sc.score : '') : '') +
         (m.hrv ? ' · HRV ' + m.hrv.avg : '') + (m.stress ? ' · stress ' + m.stress.avg : '') + (m.temp ? ' · skin ' + toF(m.temp.avg).toFixed(1) + ' °F' : '')));
       b.appendChild(el('span', 'ds', m.steps ? comma(m.steps) + ' steps' : ''));
       b.addEventListener('click', ev => {
