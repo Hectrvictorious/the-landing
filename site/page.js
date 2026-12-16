@@ -1210,7 +1210,7 @@
   const hm = min => { const m = Math.round(Number(min) || 0); return m < 60 ? m + ' m' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' m'; };
   function ringLine(x) {
     const b = [];
-    if (x.slept) b.push('slept ' + hm(x.slept));
+    if (x.slept) b.push('slept ' + hm(x.slept) + (isNum(x.sleepStart) ? ' from ' + minuteClock(x.sleepStart) : '') + (x.score != null ? ', sleep score ' + x.score : ''));
     if (x.rest) b.push('resting ' + x.rest);
     if (x.low && x.high) b.push(x.low + '–' + x.high + ' bpm');
     if (x.steps) b.push(Number(x.steps).toLocaleString('en-US') + ' steps');
@@ -1228,7 +1228,10 @@
   /* a day the phone sent, boiled down the way the Health page boils down its own days */
   function sumOfDoc(x) {
     const s = { rest: x.rest, low: x.low, high: x.high, steps: x.steps, meters: x.meters };
-    if (x.sleep && x.sleep.asleep > 0) s.slept = x.sleep.asleep;
+    if (x.sleep && x.sleep.asleep > 0) {
+      s.slept = x.sleep.asleep;
+      if (isNum(x.sleep.start) && isNum(x.sleep.end)) { s.sleepStart = x.sleep.start; s.sleepEnd = x.sleep.end; s.awake = isNum(x.sleep.awake) ? x.sleep.awake : 0; }
+    }
     const o2 = (Array.isArray(x.spo2) ? x.spo2 : []).map(p => p && p[1]).filter(v => v >= 70 && v <= 100);
     if (o2.length) s.o2 = Math.round(avgOf(o2));
     const wake = x.sleep && x.sleep.end > 60 ? x.sleep.end : 420;
@@ -1236,12 +1239,62 @@
     if (hv.length) s.hrv = Math.round(avgOf((night.length ? night : hv).map(q => q[1])));
     return s;
   }
-  /* the ring's days, by date, each boiled down to rest, low, high, steps, meters and, when the ring gave them, slept, o2, hrv */
+  /* the ring's days, by date, each boiled down to rest, low, high, steps, meters and, when the ring gave them, slept,
+     o2, hrv, and the night's start, end and minutes awake, with its sleep score and bedtime worked out below */
   function ringDays() {
     const out = {};
     if (window.LandingApp) { const d = ringStore().days; Object.keys(d).forEach(k => { const s = d[k] && d[k].sum; if (validYMD(k) && s && typeof s === 'object') out[k] = s; }); }
     else S.ring.forEach(x => { if (x && validYMD(x.day)) out[x.day] = sumOfDoc(x); });
-    return out;
+    return scoreNights(out);
+  }
+
+  /* ---------- the sleep score, and how steady bedtime is ----------
+     Josh asked on December 16, 2026 for a sleep score like the big watch makers', from what the ring measures. It is
+     built the way Apple's is, from the three parts Apple names: hours slept 50 points, a steady bedtime 30, wake-ups
+     20. Apple doesn't publish how it counts each part, so the counting is The Landing's own. The Health page works the
+     score out the same way (health.js, sleepScore), so the two always agree.
+     - Hours: all 50 from 8 hours asleep, none at 4 hours or less, in a straight line between (about 6 points a half
+       hour).
+     - A steady bedtime: all 30 when sleep began within half an hour of the usual (the middle of up to 14 nights
+       before), none at 2 h 30 m or more away. A night needs 3 nights before it to have a score.
+     - Wake-ups: all 20 with 10 minutes awake or less, none at an hour. Rings miss many short wake-ups, so this part
+       runs high.
+     The words are Apple's: Very low up to 40, Low up to 60, OK up to 80, High up to 95, Very high above that. Why
+     bedtime counts: in a large study (UK Biobank, 2024) steady sleep times predicted a lower risk of dying better than
+     hours of sleep did. */
+  const SCORE_BEFORE = 3;
+  const isNum = v => typeof v === 'number' && isFinite(v);
+  const minuteClock = min => { const t = ((Math.round(min) % 1440) + 1440) % 1440, h = Math.floor(t / 60); return (h % 12 || 12) + ':' + String(t % 60).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
+  const scoreWord = v => (v > 95 ? 'Very high' : v > 80 ? 'High' : v > 60 ? 'OK' : v > 40 ? 'Low' : 'Very low');
+  const share = (most, f) => Math.round(most * Math.min(1, Math.max(0, f)));
+  const hasNight = x => !!x && x.slept > 0 && isNum(x.sleepStart);
+  function sleepScoreOf(days, d) {
+    const x = days[d];
+    if (!hasNight(x)) return null;
+    const before = [];
+    for (let i = 1; i <= 14; i++) { const y = days[addDays(d, -i)]; if (hasNight(y)) before.push(y.sleepStart); }
+    if (before.length < SCORE_BEFORE) return null;
+    const usual = midOf(before), off = Math.abs(x.sleepStart - usual), awake = isNum(x.awake) ? Math.max(0, x.awake) : 0;
+    const hours = share(50, (x.slept - 240) / 240), steady = share(30, 1 - (off - 30) / 120), wake = share(20, 1 - (awake - 10) / 50);
+    return { score: hours + steady + wake, hours: hours, steady: steady, wake: wake, usual: usual };
+  }
+  /* every night's score, and its bedtime as minutes from noon the day before, so a week of bedtimes charts one way */
+  function scoreNights(days) {
+    Object.keys(days).forEach(d => {
+      const x = days[d];
+      if (!hasNight(x)) return;
+      x.bed = x.sleepStart + 720;
+      const s = sleepScoreOf(days, d);
+      if (s) { x.score = s.score; x.scoreOf = s; }
+    });
+    return days;
+  }
+  /* the earliest and latest bedtimes of the nights among these dates, once there are three */
+  function bedSpread(days, dates) {
+    const v = dates.map(d => days[d]).filter(hasNight).map(x => x.sleepStart);
+    if (v.length < 3) return null;
+    const lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
+    return { lo: lo, hi: hi, gap: hi - lo };
   }
   /* this phone's newest of today and yesterday with numbers in it, for Life's short version */
   function ringHere() {
@@ -1267,14 +1320,18 @@
   const andList = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
   const USUAL_DAYS = 5;          // days of history before the card compares anything with his usual (as on the Health page)
   /* what the card follows, in order. near: a change too small to mention. whole: only whole days count (not today's
-     steps so far). */
+     steps so far). quiet: charted, but left out of the sentence (the score moves with the sleep and bedtime it is made
+     of). tag: a word after the newest value. zero: 0 is a value, not a gap. Bedtime is minutes from noon the day
+     before (scoreNights). */
   const HW = [
+    { k: 'score', name: 'Sleep score', lc: 'sleep score', bars: true, top: 100, quiet: true, zero: true, fmt: v => String(Math.round(v)), tag: scoreWord, near: d => Math.abs(d) < 8, up: 'higher sleep scores', down: 'lower sleep scores' },
     { k: 'slept', name: 'Sleep', lc: 'sleep', bars: true, top: 540, fmt: hm, near: d => Math.abs(d) < 30, up: 'more sleep', down: 'less sleep' },
+    { k: 'bed', name: 'Fell asleep', lc: 'bedtime', fmt: v => minuteClock(v - 720), near: d => Math.abs(d) < 30, up: 'later bedtimes', down: 'earlier bedtimes' },
     { k: 'rest', name: 'Resting heart rate', lc: 'resting heart rate', fmt: v => Math.round(v) + ' bpm', near: d => Math.abs(d) < 3, up: 'a higher resting heart rate', down: 'a lower resting heart rate' },
     { k: 'steps', name: 'Steps', lc: 'steps', bars: true, whole: true, top: 2000, fmt: v => Math.round(v).toLocaleString('en-US'), near: (d, u) => Math.abs(d) < u * 0.2, up: 'more steps', down: 'fewer steps' },
     { k: 'hrv', name: 'HRV', lc: 'HRV', fmt: v => Math.round(v) + ' ms', near: (d, u) => Math.abs(d) < u * 0.15, up: 'a higher HRV', down: 'a lower HRV' }
   ];
-  const hwVal = (days, d, m) => { const v = days[d] ? Number(days[d][m.k]) : NaN; return isFinite(v) && v > 0 ? v : null; };
+  const hwVal = (days, d, m) => { const v = days[d] ? Number(days[d][m.k]) : NaN; return isFinite(v) && (v > 0 || (v === 0 && m.zero)) ? v : null; };
   /* the last three days (steps: the three whole days before today) against the middle of the fourteen before them */
   function hwTrend(days, m) {
     const end = m.whole ? addDays(todayYMD(), -1) : todayYMD();
@@ -1288,11 +1345,13 @@
   }
   /* the plain statement at the top of the card, and one small idea to go with it */
   function hwSaid(days, rows) {
-    const known = rows.filter(r => r.t.dir), off = known.filter(r => r.t.dir !== 'near');
+    const known = rows.filter(r => r.t.dir && !r.m.quiet), off = known.filter(r => r.t.dir !== 'near');
     const has = (k, d) => off.some(r => r.m.k === k && r.t.dir === d);
+    const bed = rows.find(r => r.m.k === 'bed');
     if (off.length) {
       return { head: 'Lately: ' + andList(off.map(r => (r.t.dir === 'up' ? r.m.up : r.m.down))) + ' than usual.',
         idea: has('slept', 'down') ? 'An earlier night tonight would help most.'
+          : has('bed', 'up') ? 'Falling asleep near your usual ' + bed.m.fmt(bed.t.usual) + ' tonight would help most.'
           : has('rest', 'up') || has('hrv', 'down') ? 'An easier day helps. Short nights, stress, late meals and drinks all show up here.'
           : has('steps', 'down') ? 'A short walk today would help.'
           : 'Nice. Keep it going.' };
@@ -1303,11 +1362,11 @@
     let n = 0;
     for (let i = 0; i < 7; i++) if (days[addDays(t, -i)] && ringLine(days[addDays(t, -i)])) n++;
     if (n < 2) return { head: '', idea: '' };
-    rows.filter(r => r.m.k !== 'hrv').forEach(r => {
+    rows.filter(r => r.m.k !== 'hrv' && !r.m.quiet).forEach(r => {
       const v = []; for (let i = r.m.whole ? 1 : 0; i < 7; i++) { const x = hwVal(days, addDays(t, -i), r.m); if (x != null) v.push(x); }
       if (!v.length) return;
       const a = avgOf(v);
-      parts.push(r.m.k === 'slept' ? hm(a) + ' of sleep a night' : r.m.k === 'steps' ? r.m.fmt(a) + ' steps a day' : r.m.lc + ' ' + r.m.fmt(a));
+      parts.push(r.m.k === 'slept' ? hm(a) + ' of sleep a night' : r.m.k === 'bed' ? 'falling asleep around ' + r.m.fmt(a) : r.m.k === 'steps' ? r.m.fmt(a) + ' steps a day' : r.m.lc + ' ' + r.m.fmt(a));
     });
     return parts.length ? { head: 'So far: ' + andList(parts) + '.', idea: 'After about a week with the ring, this says how the last few days compare with your usual.' } : { head: '', idea: '' };
   }
@@ -1349,11 +1408,26 @@
     for (let i = 0; i < 7; i++) {
       const d = addDays(t, -i), v = hwVal(days, d, m);
       if (v == null) continue;
-      const when = m.k === 'slept' ? (i === 0 ? 'last night' : fWeekday.format(asDate(addDays(d, -1))) + ' night')
+      const when = m.k === 'slept' || m.k === 'score' || m.k === 'bed' ? (i === 0 ? 'last night' : fWeekday.format(asDate(addDays(d, -1))) + ' night')
         : i === 0 ? (m.k === 'steps' ? 'today so far' : 'today') : i === 1 ? 'yesterday' : fWeekday.format(asDate(d));
-      return { v: v, when: when };
+      return { v: v, when: when, d: d };
     }
     return null;
+  }
+  /* a line under a chart that needs one: what the newest score was made of, and how far the week's bedtimes spread */
+  function hwNote(days, r, dates) {
+    if (r.m.k === 'score') {
+      const p = days[r.last.d] && days[r.last.d].scoreOf;
+      if (!p) return '';
+      return '<p class="hw-note">' + esc(r.last.when.charAt(0).toUpperCase() + r.last.when.slice(1) + ': hours ' + p.hours + ' of 50, steady bedtime ' + p.steady + ' of 30, wake-ups ' + p.wake + ' of 20.') + '</p>';
+    }
+    if (r.m.k === 'bed') {
+      const b = bedSpread(days, dates);
+      if (!b) return '';
+      return '<p class="hw-note">' + esc(b.gap < 10 ? 'Past 7 nights: you fell asleep at about ' + minuteClock(b.lo) + ' each time.'
+        : 'Past 7 nights: you fell asleep between ' + minuteClock(b.lo) + ' and ' + minuteClock(b.hi) + ', ' + hm(b.gap) + ' apart.') + '</p>';
+    }
+    return '';
   }
   function ringBlock() {
     const head = '<section class="sec" aria-labelledby="ciRg"><h2 class="h" id="ciRg">Health</h2><div class="card">';
@@ -1373,9 +1447,9 @@
       } else if (said.idea) h += '<p class="hw-idea">' + esc(said.idea) + '</p>';
       const sel = dates.indexOf(S.hDay) >= 0 ? S.hDay : newest;
       h += '<div class="hw">' + rows.map(r => {
-        return '<div class="hw-k"><span class="hw-n">' + esc(r.m.name) + '</span><span class="hw-v">' + esc(r.m.fmt(r.last.v)) + ' <small>' + esc(r.last.when) + '</small></span>' +
+        return '<div class="hw-k"><span class="hw-n">' + esc(r.m.name) + '</span><span class="hw-v">' + esc(r.m.fmt(r.last.v)) + ' <small>' + esc((r.m.tag ? r.m.tag(r.last.v) + ', ' : '') + r.last.when) + '</small></span>' +
           (r.t.usual != null ? '<span class="hw-s"><i class="hw-u" aria-hidden="true"></i>usual ' + esc(r.m.fmt(r.t.usual)) + '</span>' : '') + '</div>' +
-          '<div class="hw-c">' + hwChart(days, r, dates, sel) + '</div>';
+          '<div class="hw-c">' + hwChart(days, r, dates, sel) + '</div>' + hwNote(days, r, dates);
       }).join('') +
         '<div class="hw-dk" aria-hidden="true"></div><div class="hw-days">' + dates.map(d => '<button type="button" data-act="ringday" data-id="' + d + '" aria-pressed="' + (d === sel) + '" aria-label="' + esc(fLong.format(asDate(d))) + '">' + esc(fDow.format(asDate(d)).slice(0, 2)) + '</button>').join('') + '</div></div>';
       const sx = sel && days[sel] && ringLine(days[sel]);
