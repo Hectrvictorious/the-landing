@@ -125,13 +125,14 @@ which is why this page lives only here.
   and bedtime within half an hour, resting heart rate within 3 beats, steps within a fifth and HRV within 15% count as
   usual), one small idea when something is off, what Health found worth a look about last night (Health keeps the same
   words in this phone's storage), and a chart of the last seven days for the sleep score, sleep, the bedtime (when
-  sleep began), resting heart rate, steps and HRV with the usual as a dashed line. Under the score: what last night's
-  was made of; under the bedtime: how far the week's bedtimes spread. A tap on a day shows that day's numbers. Health
-  keeps a short summary of every day it holds for this. When Chrome already knows the ring, the app starts Health out
-  of sight as it opens, and Health reads the ring once quietly (no live reading, no chooser, no retries until Health
-  is opened), then tells the page it saved, so the card has this morning's numbers. It reads again when the app comes
-  back to the front and the last read is more than ten minutes old. Inside Claude the card draws the same from the
-  days the phone sent.
+  sleep began), deep sleep, REM sleep, resting heart rate, steps and HRV with the usual as a dashed line. Deep and REM
+  sleep stay out of the score (stage minutes are the ring's roughest numbers); the sentence names them only when they
+  run below the usual (by a fifth, and at least 15 minutes). Under the score: what last night's was made of; under the
+  bedtime: how far the week's bedtimes spread. A tap on a day shows that day's numbers. Health keeps a short summary
+  of every day it holds for this. When Chrome already knows the ring, the app starts Health out of sight as it opens,
+  and Health reads the ring once quietly (no live reading, no chooser, no retries until Health is opened), then tells
+  the page it saved, so the card has this morning's numbers. It reads again when the app comes back to the front and
+  the last read is more than ten minutes old. Inside Claude the card draws the same from the days the phone sent.
 
 - It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
   15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each

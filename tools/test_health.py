@@ -174,12 +174,14 @@ def week_card(browser, base, shots=''):
     t = datetime.date.fromisoformat(today)
     ago = lambda i: (t - datetime.timedelta(days=i)).isoformat()
 
-    def history(n, short_sleep=False, look=None, start=None):
-        """start: when each night began, in minutes from that day's midnight (i nights ago -> minutes), as Health keeps it"""
+    def history(n, short_sleep=False, look=None, start=None, stages=None):
+        """start: when each night began, in minutes from that day's midnight (i nights ago -> minutes), as Health keeps it;
+        stages: each night's minutes of deep and REM sleep (i nights ago -> (deep, rem))"""
         days = {}
         for i in range(n):
             s = {'rest': 58, 'low': 52, 'high': 130, 'steps': 2500 if i == 0 else 8000, 'meters': 6000, 'slept': 330 if short_sleep and i < 3 else 420, 'hrv': 45}
             if start: s.update(sleepStart=start(i), sleepEnd=start(i) + s['slept'] + 10, awake=10)
+            if stages: s.update(deep=stages(i)[0], rem=stages(i)[1])
             days[ago(i)] = {'sum': s}
         r = {'v': 1, 'days': days, 'device': {'name': 'COLMI Ring 2', 'synced': 1765300000000}}
         if look: r['look'] = look
@@ -240,37 +242,51 @@ def week_card(browser, base, shots=''):
     ctx.close()
 
     # the sleep score and the time sleep began: three nights two hours later than the usual 11 PM
-    ctx, page, errors = open_card(history(17, start=lambda i: 60 if i < 3 else -60))
+    ctx, page, errors = open_card(history(17, start=lambda i: 60 if i < 3 else -60, stages=lambda i: (90, 70)))
     c = card(page)
     check(c.locator('.hw-head').inner_text() == 'Lately: later bedtimes than usual.', 'three late nights: the card says later bedtimes than usual (' + c.locator('.hw-head').inner_text() + ')')
     check(c.locator('.hw-idea').inner_text() == 'Falling asleep near your usual 11:00 PM tonight would help most.', 'with the usual time as the idea (' + c.locator('.hw-idea').inner_text() + ')')
     names = [x.strip() for x in c.locator('.hw-n').all_inner_texts()]
-    check(names == ['Sleep score', 'Sleep', 'Fell asleep', 'Resting heart rate', 'Steps', 'HRV'], 'a chart for the sleep score first, and one for when sleep began after sleep (' + ', '.join(names) + ')')
+    check(names == ['Sleep score', 'Sleep', 'Fell asleep', 'Deep sleep', 'REM sleep', 'Resting heart rate', 'Steps', 'HRV'], 'a chart for the sleep score first, then sleep, when it began, and deep and REM sleep (' + ', '.join(names) + ')')
     vals = c.locator('.hw-k').all_inner_texts()
     check('66 OK, last night' in vals[0] and 'usual 88' in vals[0], 'the score with its word and the usual score (' + vals[0].replace('\n', ' ') + ')')
+    check('1 h 30 m last night' in vals[3] and 'usual 1 h 30 m' in vals[3] and '1 h 10 m last night' in vals[4] and 'usual 1 h 10 m' in vals[4], 'deep and REM sleep with their usual (' + ' | '.join(v.replace('\n', ' ') for v in vals[3:5]) + ')')
     notes = c.locator('.hw-note').all_inner_texts()
     check(len(notes) == 2 and notes[0] == 'Last night: hours 38 of 50, steady bedtime 8 of 30, wake-ups 20 of 20.', 'under the score, what last night was made of (' + (notes[0] if notes else '') + ')')
     check('1:00 AM last night' in vals[2] and 'usual 11:00 PM' in vals[2], 'when sleep began, and the usual time (' + vals[2].replace('\n', ' ') + ')')
     check(len(notes) == 2 and notes[1] == 'Past 7 nights: you fell asleep between 11:00 PM and 1:00 AM, 2 h 00 m apart.', 'and under it, how far the week\'s bedtimes spread (' + (notes[1] if len(notes) > 1 else '') + ')')
-    check(c.locator('.hw-day').inner_text().startswith('Today: slept 7 h 00 m from 1:00 AM, sleep score 66 · resting 58'), "today's line says when sleep began, and the score (" + c.locator('.hw-day').inner_text()[:80] + ')')
+    check(c.locator('.hw-day').inner_text().startswith('Today: slept 7 h 00 m from 1:00 AM, sleep score 66, deep 1 h 30 m, REM 1 h 10 m · resting 58'), "today's line says when sleep began, the score, and deep and REM sleep (" + c.locator('.hw-day').inner_text()[:100] + ')')
     bars = c.locator('.hw-c').first.locator('.hw-bar').count()
     check(bars == 7, 'a score bar for each of the seven nights (' + str(bars) + ')')
     if shots: c.screenshot(path=os.path.join(shots, 'card-sleep-score.png'))
     check(not errors, 'no errors drawing the sleep score' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
     ctx.close()
 
-    ctx, page, errors = open_card(history(17, start=lambda i: -60), scheme='dark')
+    ctx, page, errors = open_card(history(17, start=lambda i: -60, stages=lambda i: (90, 70)), scheme='dark')
     c = card(page)
-    check(c.locator('.hw-head').inner_text() == 'A steady stretch: sleep, bedtime, resting heart rate, steps and HRV all near your usual.', 'a steady bedtime counts in the steady stretch (' + c.locator('.hw-head').inner_text() + ')')
+    check(c.locator('.hw-head').inner_text() == 'A steady stretch: sleep, bedtime, deep and REM sleep, resting heart rate, steps and HRV all near your usual.', 'a steady bedtime, and deep and REM sleep, count in the steady stretch (' + c.locator('.hw-head').inner_text() + ')')
     vals = c.locator('.hw-k').all_inner_texts()
     check('88 High, last night' in vals[0], '7 hours asleep at the usual time scores 88, High (' + vals[0].replace('\n', ' ') + ')')
     check(c.locator('.hw-note').all_inner_texts()[-1] == 'Past 7 nights: you fell asleep at about 11:00 PM each time.', 'the same time every night says so')
     if shots: c.screenshot(path=os.path.join(shots, 'card-sleep-score-dark.png'))
     ctx.close()
 
-    ctx, page, errors = open_card(history(3, start=lambda i: -30))
+    # deep and REM sleep: the card speaks up when they run below the usual, and only then
+    for stages, said, idea, what in (
+            (lambda i: (45, 70) if i < 3 else (90, 70), 'Lately: less deep sleep than usual.', 'A steady bedtime helps deep and REM sleep. Late meals and drinks show up here too.', 'three nights short on deep sleep'),
+            (lambda i: (45, 35) if i < 3 else (90, 70), 'Lately: less deep and REM sleep than usual.', 'A steady bedtime helps deep and REM sleep. Late meals and drinks show up here too.', 'and on both, in one phrase'),
+            (lambda i: (130, 70) if i < 3 else (90, 70), 'A steady stretch: sleep, bedtime, REM sleep, resting heart rate, steps and HRV all near your usual.', '', 'more deep sleep than usual is not called out')):
+        ctx, page, errors = open_card(history(17, start=lambda i: -60, stages=stages))
+        c = card(page)
+        head = c.locator('.hw-head').inner_text()
+        got = c.locator('.hw-idea').inner_text() if c.locator('.hw-idea').count() else ''
+        check(head == said and got == idea, what + ' (' + head + ' / ' + got + ')')
+        check(not errors, 'no errors with ' + what + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+
+    ctx, page, errors = open_card(history(3, start=lambda i: -30, stages=lambda i: (90, 70)))
     head = card(page).locator('.hw-head').inner_text()
-    check(head == 'So far: 7 h 00 m of sleep a night, falling asleep around 11:30 PM, resting heart rate 58 bpm and 8,000 steps a day.', 'with three nights, the time sleep began joins the days so far (' + head + ')')
+    check(head == 'So far: 7 h 00 m of sleep a night, falling asleep around 11:30 PM, resting heart rate 58 bpm and 8,000 steps a day.', 'with three nights, the time sleep began joins the days so far, and deep and REM sleep wait for a usual (' + head + ')')
     check(card(page).locator('.hw-n', has_text='Sleep score').count() == 0, 'and no score until a night has three before it')
     ctx.close()
 
@@ -282,10 +298,11 @@ def week_card(browser, base, shots=''):
     ctx, page, errors = open_card({'v': 1, 'days': {}}, ed=sent, inside=True)
     page.wait_for_function('() => !!document.querySelector("#ciRg + .card .hw-head")', timeout=10000)
     c = card(page)
-    check(c.locator('.hw-head').inner_text() == 'Lately: less sleep than usual.' and c.locator('.hw-c svg').count() == 5, 'inside Claude, the same sentence and charts from the days the phone sent (' + c.locator('.hw-head').inner_text() + ')')
+    check(c.locator('.hw-head').inner_text() == 'Lately: less sleep than usual.' and c.locator('.hw-c svg').count() == 7, 'inside Claude, the same sentence and charts from the days the phone sent (' + c.locator('.hw-head').inner_text() + ')')
     vals = c.locator('.hw-k').all_inner_texts()
     check('69 OK, last night' in vals[0] and 'usual 88' in vals[0] and '11:00 PM last night' in vals[2], 'and the same sleep score and bedtime (' + ' | '.join(v.replace('\n', ' ') for v in vals[:3]) + ')')
     check(c.locator('.hw-note').first.inner_text() == 'Last night: hours 19 of 50, steady bedtime 30 of 30, wake-ups 20 of 20.', 'with what the score was made of')
+    check('1 h 00 m last night' in vals[3] and '1 h 10 m last night' in vals[4], 'and deep and REM sleep from the nights the phone sent (' + ' | '.join(v.replace('\n', ' ') for v in vals[3:5]) + ')')
     check(not errors, 'no errors with the week inside Claude' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
     ctx.close()
 
@@ -639,7 +656,8 @@ def main():
         page.wait_for_function("() => Object.values(JSON.parse(localStorage.getItem('tl.ring') || '{}').days || {}).some(d => d.sum && d.sum.sleepStart != null)", timeout=5000)
         kept = page.evaluate("JSON.parse(localStorage.getItem('tl.ring'))")
         last = kept['days'][max(kept['days'])]['sum']
-        check(last.get('slept') == 330 and last.get('sleepStart') == 30 and last.get('sleepEnd') == 385 and last.get('awake') == 25, "Health keeps when each night began and ended, and the minutes awake, for the card (" + json.dumps(last) + ')')
+        check(last.get('slept') == 330 and last.get('sleepStart') == 30 and last.get('sleepEnd') == 385 and last.get('awake') == 25 and last.get('deep') == 60 and last.get('rem') == 60,
+              "Health keeps when each night began and ended, the minutes awake, and deep and REM sleep, for the card (" + json.dumps(last) + ')')
         # the card, from what Health kept, gives the same score
         docs, edition, _, key, _ = landing_seed()
         cctx = browser.new_context(viewport={'width': 412, 'height': 915}, timezone_id='America/New_York')
