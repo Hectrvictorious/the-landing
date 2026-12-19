@@ -216,7 +216,9 @@ ID_OK = re.compile(r'^[A-Za-z0-9_.~:@+-]{1,80}$')
 # meta/config.ringFields names them, so an older copy of this tool never sees them.
 RING_KEYS = {'day', 'by', 'at', 'range', 'hr', 'rest', 'low', 'high', 'avg', 'steps', 'meters', 'kcal', 'stepsByHour', 'spot', 'spo2', 'battery', 'fw',
              'sleep', 'hrv', 'stress', 'temp'}
-SLEEP_KEYS = {'start', 'end', 'asleep', 'deep', 'light', 'rem', 'awake'}
+# Since Dec 19, 2026 the night is the corrected one (health.js nightOf): fall is the minutes it took to fall asleep,
+# and ringStart is when the ring itself said sleep began.
+SLEEP_KEYS = {'start', 'end', 'asleep', 'deep', 'light', 'rem', 'awake', 'fall', 'ringStart'}
 
 scalar = lambda v, n=400: v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= n)
 ticks_ok = lambda t: isinstance(t, dict) and len(t) <= 60 and all(isinstance(k, str) and len(k) <= 60 and (v is False or (isinstance(v, str) and len(v) <= 40)) for k, v in t.items())
@@ -236,7 +238,8 @@ def ring_values(did, d):
         'stepsByHour': lambda v: nums(v, 24, 0, 60000), 'spot': lambda v: pairs(v, 600, 20, 250), 'spo2': lambda v: pairs(v, 48, 50, 100),
         'battery': lambda v: isnum(v, 0, 100), 'at': lambda v: scalar(v, 40), 'fw': lambda v: scalar(v, 40), 'day': lambda v: True, 'by': lambda v: True,
         'sleep': lambda v: isinstance(v, dict) and set(v) <= SLEEP_KEYS and isnum(v.get('start'), -720, 1439) and isnum(v.get('end'), 0, 1439)
-                           and all(isnum(v.get(k, 0), 0, 1440) for k in ('asleep', 'deep', 'light', 'rem', 'awake')),
+                           and all(isnum(v.get(k, 0), 0, 1440) for k in ('asleep', 'deep', 'light', 'rem', 'awake', 'fall'))
+                           and isnum(v.get('ringStart', 0), -720, 1439),
         'hrv': lambda v: pairs(v, 48, 5, 250), 'stress': lambda v: pairs(v, 48, 1, 100), 'temp': lambda v: pairs(v, 48, 25, 42),
     }
     bad = sorted(k for k, v in d.items() if not rules[k](v))
