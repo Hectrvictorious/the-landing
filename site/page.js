@@ -1233,6 +1233,7 @@
       s.slept = x.sleep.asleep;
       if (isNum(x.sleep.start) && isNum(x.sleep.end)) { s.sleepStart = x.sleep.start; s.sleepEnd = x.sleep.end; s.awake = isNum(x.sleep.awake) ? x.sleep.awake : 0; }
       if (isNum(x.sleep.deep) && isNum(x.sleep.rem)) { s.deep = x.sleep.deep; s.rem = x.sleep.rem; }
+      if (isNum(x.sleep.fall)) s.fall = x.sleep.fall;
     }
     const o2 = (Array.isArray(x.spo2) ? x.spo2 : []).map(p => p && p[1]).filter(v => v >= 70 && v <= 100);
     if (o2.length) s.o2 = Math.round(avgOf(o2));
@@ -1252,34 +1253,37 @@
   }
 
   /* ---------- the sleep score, and how steady bedtime is ----------
-     Josh asked on December 16, 2026 for a sleep score like the big watch makers', from what the ring measures. It is
-     built the way Apple's is, from the three parts Apple names: hours slept 50 points, a steady bedtime 30, wake-ups
-     20. Apple doesn't publish how it counts each part, so the counting is The Landing's own. The Health page works the
-     score out the same way (health.js, sleepScore), so the two always agree.
-     - Hours: all 50 from 8 hours asleep, none at 4 hours or less, in a straight line between (about 6 points a half
-       hour).
-     - A steady bedtime: all 30 when sleep began within half an hour of the usual (the middle of up to 14 nights
-       before), none at 2 h 30 m or more away. A night needs 3 nights before it to have a score.
-     - Wake-ups: all 20 with 10 minutes awake or less, none at an hour. Rings miss many short wake-ups, so this part
-       runs high.
-     The words are Apple's: Very low up to 40, Low up to 60, OK up to 80, High up to 95, Very high above that. Why
-     bedtime counts: in a large study (UK Biobank, 2024) steady sleep times predicted a lower risk of dying better than
-     hours of sleep did. */
+     Josh asked on December 16, 2026 for a sleep score like the big watch makers', from what the ring measures, and on
+     December 19 for it to line up with Samsung Health's on his Galaxy Watch (the ring's night scored 91 where the
+     watch's scored 70). So it is built like Samsung's, from the five parts Samsung names. Samsung doesn't publish its
+     weights; these give 70 for the watch's numbers that night. The Health page works the score out the same way
+     (health.js, scoreOfNight), and corrects the ring's night for the time it took to fall asleep first (nightOf), so the
+     two always agree.
+     - Actual sleep time, 40: all from 7 h 45 m asleep, none at 4 hours or less.
+     - Deep sleep and REM sleep, 15 each: all at a fifth of the night or more.
+     - Awake after falling asleep, 10: all at 20 minutes or less, none at 1 h 20 m.
+     - Falling asleep, 20: all within 15 minutes, none at 1 h 15 m; half when the ring couldn't tell.
+     The words are Samsung's: Excellent 90 and up, Good 80 to 89, Fair 70 to 79, Attention below 70. A steady bedtime
+     is shown beside the score, no longer in it: in a large study (UK Biobank, 2024) steady sleep times predicted a
+     lower risk of dying better than hours of sleep did, so it still has its own chart. */
   const SCORE_BEFORE = 3;
   const isNum = v => typeof v === 'number' && isFinite(v);
   const minuteClock = min => { const t = ((Math.round(min) % 1440) + 1440) % 1440, h = Math.floor(t / 60); return (h % 12 || 12) + ':' + String(t % 60).padStart(2, '0') + (h < 12 ? ' AM' : ' PM'); };
-  const scoreWord = v => (v > 95 ? 'Very high' : v > 80 ? 'High' : v > 60 ? 'OK' : v > 40 ? 'Low' : 'Very low');
+  const scoreWord = v => (v >= 90 ? 'Excellent' : v >= 80 ? 'Good' : v >= 70 ? 'Fair' : 'Attention');
   const share = (most, f) => Math.round(most * Math.min(1, Math.max(0, f)));
   const hasNight = x => !!x && x.slept > 0 && isNum(x.sleepStart);
   function sleepScoreOf(days, d) {
     const x = days[d];
     if (!hasNight(x)) return null;
+    const slept = x.slept, awake = isNum(x.awake) ? Math.max(0, x.awake) : 0, fallMin = isNum(x.fall) ? x.fall : null;
+    const hours = share(40, (slept - 240) / 225);
+    const deep = isNum(x.deep) ? share(15, x.deep / slept / 0.2) : 8;
+    const rem = isNum(x.rem) ? share(15, x.rem / slept / 0.2) : 8;
+    const wake = share(10, 1 - (awake - 20) / 60);
+    const fall = fallMin == null ? 10 : share(20, 1 - (fallMin - 15) / 60);
     const before = [];
     for (let i = 1; i <= 14; i++) { const y = days[addDays(d, -i)]; if (hasNight(y)) before.push(y.sleepStart); }
-    if (before.length < SCORE_BEFORE) return null;
-    const usual = midOf(before), off = Math.abs(x.sleepStart - usual), awake = isNum(x.awake) ? Math.max(0, x.awake) : 0;
-    const hours = share(50, (x.slept - 240) / 240), steady = share(30, 1 - (off - 30) / 120), wake = share(20, 1 - (awake - 10) / 50);
-    return { score: hours + steady + wake, hours: hours, steady: steady, wake: wake, usual: usual };
+    return { score: hours + deep + rem + wake + fall, hours: hours, deep: deep, rem: rem, wake: wake, fall: fall, fallMin: fallMin, usual: before.length >= SCORE_BEFORE ? midOf(before) : null };
   }
   /* every night's score, and its bedtime as minutes from noon the day before, so a week of bedtimes charts one way */
   function scoreNights(days) {
@@ -1435,7 +1439,8 @@
     if (r.m.k === 'score') {
       const p = days[r.last.d] && days[r.last.d].scoreOf;
       if (!p) return '';
-      return '<p class="hw-note">' + esc(r.last.when.charAt(0).toUpperCase() + r.last.when.slice(1) + ': hours ' + p.hours + ' of 50, steady bedtime ' + p.steady + ' of 30, wake-ups ' + p.wake + ' of 20.') + '</p>';
+      return '<p class="hw-note">' + esc(r.last.when.charAt(0).toUpperCase() + r.last.when.slice(1) + ': sleep time ' + p.hours + ' of 40, falling asleep ' + p.fall + ' of 20' + (p.fallMin == null ? ' (the ring couldn\'t tell)' : '') +
+        ', deep ' + p.deep + ' of 15, REM ' + p.rem + ' of 15, awake ' + p.wake + ' of 10.') + '</p>';
     }
     if (r.m.k === 'bed') {
       const b = bedSpread(days, dates);

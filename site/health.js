@@ -94,7 +94,7 @@
       for (const k of Object.keys(H.days)) {
         const m = summary(k);
         H.days[k].sum = { rest: m.rest, low: m.low, high: m.high, steps: m.steps, meters: Math.round(m.meters) };
-        if (m.sleep) Object.assign(H.days[k].sum, { slept: m.sleep.asleep, sleepStart: m.sleep.start, sleepEnd: m.sleep.end, awake: m.sleep.awake, deep: m.sleep.deep, rem: m.sleep.rem });
+        if (m.sleep) Object.assign(H.days[k].sum, { slept: m.sleep.actual, sleepStart: m.sleep.fellAt, sleepEnd: m.sleep.end, awake: m.sleep.awake, deep: m.sleep.deepA, rem: m.sleep.remA, fall: m.sleep.fall });
         if (m.o2) H.days[k].sum.o2 = m.o2.avg;
         if (m.kcal) H.days[k].sum.kcal = m.kcal;
         if (m.hrv) H.days[k].sum.hrv = m.hrv.avg;
@@ -138,7 +138,7 @@
     const steps = Math.max(Array.isArray(r.steps) ? sum(r.steps) : 0, tot ? tot.steps : 0);
     const meters = Math.max(Array.isArray(r.meters) ? sum(r.meters) : 0, tot ? tot.meters : 0);
     const kcal = Math.max(Array.isArray(r.kcal) ? sum(r.kcal) : 0, tot ? tot.kcal : 0);
-    const sleep = sleepOf(r), o2 = oxygenOf(r);
+    const sleep = nightOf(s), o2 = oxygenOf(r);
     /* the night: from midnight to waking (7 AM when the ring scored no sleep) */
     const wake = sleep ? Math.max(60, sleep.end) : 420;
     const hrvAll = halfHours(r.hrv, 5, 250, 0, 1440), hrvNight = halfHours(r.hrv, 5, 250, 0, wake);
@@ -199,6 +199,44 @@
     });
     out.asleep = out.deep + out.light + out.rem;
     return out.asleep > 0 ? out : null;
+  }
+  /* The ring's night, corrected for what a ring misses (Dec 19, 2026: Josh's Galaxy Watch saw 51 minutes of lying
+     awake before sleep and 6 h 04 m asleep on a night the ring called 7 h 17 m from 12:34 AM). A ring reads lying still
+     as sleep, so it starts the night early and never sees how long falling asleep took. Heart rate shows it: it keeps
+     falling until sleep really starts. So the night is counted from the first of two readings in a row within 10 beats
+     of the night's lowest half hour (looked for in the first two hours), and the ring's sleep before that counts as falling asleep (fall, in minutes),
+     taken from its light sleep first. That needs the ring's log every 10 minutes or more often; with a sparser log
+     fall is null (unknown) and nothing is moved.
+     fellAt: when sleep began (minutes from this day's midnight), actual: minutes asleep, deepA and remA: the same
+     after the move. start, asleep, deep and rem stay the ring's own, for its timeline. */
+  const FALL_NEAR = 10, FALL_MOST = 120;
+  function nightOf(s) {
+    const m = sleepOf(H.days[s]);
+    if (!m) return null;
+    const out = Object.assign({}, m, { fall: null, fellAt: m.start, actual: m.asleep, deepA: m.deep, remA: m.rem });
+    const pts = [];
+    [[addDays(s, -1), -1440], [s, 0]].forEach(([d, off]) => {
+      const r = H.days[d], v = r && r.hr && Array.isArray(r.hr.v) ? r.hr.v : [], range = (r && r.hr && r.hr.range) || 5;
+      v.forEach((x, i) => { const t = off + i * range; if (plausible(x) && t >= m.start - 30 && t <= m.end) pts.push([t, x]); });
+    });
+    pts.sort((a, b) => a[0] - b[0]);
+    const gaps = [];
+    for (let i = 1; i < pts.length; i++) gaps.push(pts[i][0] - pts[i - 1][0]);
+    if (pts.length < 6 || median(gaps) > 10) return out;
+    const step = median(gaps), w = Math.max(1, Math.round(30 / step));
+    let low = null;
+    for (let i = 0; i + w <= pts.length; i++) { let t = 0; for (let j = i; j < i + w; j++) t += pts[j][1]; if (low === null || t / w < low) low = t / w; }
+    const near = pts.filter(p => p[0] >= m.start && p[0] <= m.start + FALL_MOST);
+    let fall = null;
+    for (let i = 0; i + 1 < near.length; i++) {
+      if (near[i][1] <= low + FALL_NEAR && near[i + 1][1] <= low + FALL_NEAR) { fall = near[i][0] - m.start; break; }
+    }
+    if (fall === null) return out;   // never settled in the first two hours: can't tell
+    fall = Math.max(0, Math.min(fall, m.asleep - 60));
+    let left = fall;
+    const take = k => { const n = Math.min(left, out[k]); left -= n; return out[k] - n; };
+    const light = take('light'), remA = take('rem'), deepA = take('deep');
+    return Object.assign(out, { fall: fall, fellAt: m.start + fall, actual: m.asleep - fall, deepA: deepA, remA: remA, lightA: light });
   }
   /* Blood oxygen for a day: the ring's own hourly checks (lowest and highest each hour) and any taken here. */
   function oxygenOf(r) {
@@ -784,7 +822,7 @@
     const o2 = (Array.isArray(x.o2h) ? x.o2h : []).map(h => [h[0] * 60 + 30, Math.round((h[1] + h[2]) / 2)]).concat(Array.isArray(x.spo2) ? x.spo2.slice(-24) : []);
     if (o2.length) d.spo2 = o2.sort((a, b) => a[0] - b[0]).slice(-48);
     /* sleep, HRV, stress and skin temperature, once the morning run takes them (minutes from this day's midnight) */
-    if (can('sleep') && m.sleep) d.sleep = { start: m.sleep.start, end: m.sleep.end, asleep: m.sleep.asleep, deep: m.sleep.deep, light: m.sleep.light, rem: m.sleep.rem, awake: m.sleep.awake };
+    if (can('sleep') && m.sleep) d.sleep = { start: m.sleep.fellAt, end: m.sleep.end, asleep: m.sleep.actual, deep: m.sleep.deepA, light: m.sleep.lightA != null ? m.sleep.lightA : m.sleep.light, rem: m.sleep.remA, awake: m.sleep.awake, fall: m.sleep.fall, ringStart: m.sleep.start };
     const halves = (a, lo, hi) => (Array.isArray(a) ? a : []).slice(0, 48).map((v, i) => [i * 30, v]).filter(q => q[1] >= lo && q[1] <= hi);
     if (can('hrv') && halves(x.hrv, 5, 250).length) d.hrv = halves(x.hrv, 5, 250);
     if (can('stress') && halves(x.stress, 1, 100).length) d.stress = halves(x.stress, 1, 100);
@@ -969,7 +1007,7 @@
   const STAGES = [['awake', 'Awake'], ['rem', 'REM'], ['light', 'Light'], ['deep', 'Deep']];
   const SL = { parts: [], X: null, at: -1 };
   function renderSleep() {
-    const s = S.sel, x = H.days[s] || {}, m = sleepOf(x);
+    const s = S.sel, x = H.days[s] || {}, m = nightOf(s);
     const box = $('sleepBox');
     const evening = WD[dateOf(addDays(s, -1)).getDay()];
     $('sleepH').textContent = s === todayS() ? 'Sleep, last night' : 'Sleep, ' + evening + ' night';
@@ -979,8 +1017,9 @@
       $('sleepNone').textContent = !B.ready && !x.sleep ? 'Connect your ring to read its sleep.' : B.big === null && B.ready ? 'This ring didn\'t share its sleep.' : 'No sleep from the ring for this night.';
       SL.parts = []; return;
     }
-    $('sleepTotal').textContent = durText(m.asleep);
-    $('sleepSpan').textContent = 'asleep, ' + clockText((m.start + 1440) % 1440) + ' to ' + clockText(m.end);
+    $('sleepTotal').textContent = durText(m.actual);
+    $('sleepSpan').textContent = 'asleep, ' + clockText((m.fellAt + 1440) % 1440) + ' to ' + clockText(m.end) +
+      (m.fall ? ' (the ring said ' + clockText((m.start + 1440) % 1440) + '; ' + durText(m.fall) + ' falling asleep)' : '');
     const key = $('sleepKey'); key.textContent = '';
     STAGES.slice().reverse().forEach(st => {
       const sp = el('span'); sp.appendChild(el('i', 'key k-' + st[0]));
@@ -990,14 +1029,13 @@
     /* the night's score, what it was made of, and how steady bedtime has been */
     const sc = sleepScore(s), sb = $('sleepScore'), bits = [];
     sb.textContent = '';
-    if (sc && sc.score != null) {
+    if (sc) {
       sb.appendChild(el('b', null, 'Sleep score ' + sc.score));
-      sb.appendChild(document.createTextNode(', ' + scoreWord(sc.score) + '. Hours ' + sc.hours + ' of 50, steady bedtime ' + sc.steady + ' of 30, wake-ups ' + sc.wake + ' of 20.'));
-      const e = Math.round(sc.early), by = Math.abs(e) < 60 ? Math.abs(e) + ' minutes' : durText(Math.abs(e));
-      bits.push(Math.abs(e) < 15 ? 'You fell asleep close to your usual time.' : 'You fell asleep ' + by + (e > 0 ? ' earlier' : ' later') + ' than usual.');
-    } else if (sc) {
-      const more = SCORE_BEFORE - sc.learning;
-      sb.textContent = 'Your sleep score starts after ' + more + ' more night' + (more === 1 ? '' : 's') + ' with the ring.';
+      sb.appendChild(document.createTextNode(', ' + scoreWord(sc.score) + '. ' + scoreParts(sc) + '.'));
+      if (sc.early != null) {
+        const e = Math.round(sc.early), by = Math.abs(e) < 60 ? Math.abs(e) + ' minutes' : durText(Math.abs(e));
+        bits.push(Math.abs(e) < 15 ? 'You fell asleep close to your usual time.' : 'You fell asleep ' + by + (e > 0 ? ' earlier' : ' later') + ' than usual.');
+      }
     }
     sb.hidden = !sc;
     const week = bedWeek(s);
@@ -1009,31 +1047,46 @@
 
   /* ---------- the sleep score ----------
      The same score The Landing's Health card shows (page.js, sleepScoreOf), worked out the same way from the same
-     nights, built the way Apple's is and named with Apple's words:
-     - hours slept, 50 points: all of them from 8 hours asleep, none at 4 hours or less, in a straight line between;
-     - a steady bedtime, 30: all of them within half an hour of the usual (the middle of up to 14 nights before), none
-       at 2 h 30 m or more away; a night needs 3 nights before it to have a score;
-     - wake-ups, 20: all of them with 10 minutes awake or less, none at an hour. Rings miss many short wake-ups, so this
-       part runs high.
-     Very low up to 40, Low up to 60, OK up to 80, High up to 95, Very high above that. */
-  const SCORE_BEFORE = 3;
-  const scoreWord = v => (v > 95 ? 'Very high' : v > 80 ? 'High' : v > 60 ? 'OK' : v > 40 ? 'Low' : 'Very low');
+     nights. Since December 19, 2026 it is built like Samsung Health's, from the five parts Samsung names, so it lines
+     up with Josh's Galaxy Watch (Samsung doesn't publish its weights; these give 70 for the watch's numbers of Dec 19,
+     the 70 Samsung gave):
+     - actual sleep time, 40 points: all of them from 7 h 45 m asleep, none at 4 hours or less;
+     - deep sleep, 15: all of them at a fifth of the night or more;
+     - REM sleep, 15: all of them at a fifth of the night or more;
+     - awake after falling asleep, 10: all of them at 20 minutes or less, none at 1 h 20 m;
+     - falling asleep (sleep latency), 20: all of them within 15 minutes, none at 1 h 15 m. Half of them when the ring's
+       log is too sparse to tell (nightOf).
+     Samsung's words: Excellent 90 and up, Good 80 to 89, Fair 70 to 79, Attention below 70. A steady bedtime is no
+     longer in the score (Samsung's isn't); it is still shown beside it. */
+  const scoreWord = v => (v >= 90 ? 'Excellent' : v >= 80 ? 'Good' : v >= 70 ? 'Fair' : 'Attention');
   const share = (most, f) => Math.round(most * Math.min(1, Math.max(0, f)));
   const clockAt = min => clockText(((Math.round(min) % 1440) + 1440) % 1440);
+  function scoreOfNight(n) {
+    const slept = n.slept, awake = Math.max(0, n.awake || 0);
+    const hours = share(40, (slept - 240) / 225);
+    const deep = n.deep == null ? 8 : share(15, n.deep / slept / 0.2);
+    const rem = n.rem == null ? 8 : share(15, n.rem / slept / 0.2);
+    const wake = share(10, 1 - (awake - 20) / 60);
+    const fall = n.fall == null ? 10 : share(20, 1 - (n.fall - 15) / 60);
+    return { score: hours + deep + rem + wake + fall, hours: hours, deep: deep, rem: rem, wake: wake, fall: fall, fallMin: n.fall };
+  }
+  const scoreParts = p => 'Sleep time ' + p.hours + ' of 40, ' + (p.fallMin == null ? 'falling asleep ' + p.fall + ' of 20 (the ring couldn\'t tell)' : 'falling asleep ' + p.fall + ' of 20') +
+    ', deep ' + p.deep + ' of 15, REM ' + p.rem + ' of 15, awake ' + p.wake + ' of 10';
+  const SCORE_BEFORE = 3;   // nights before one, to know when he usually falls asleep
   function sleepScore(s) {
-    const m = sleepOf(H.days[s]);
+    const m = nightOf(s);
     if (!m) return null;
+    const out = scoreOfNight({ slept: m.actual, deep: m.deepA, rem: m.remA, awake: m.awake, fall: m.fall });
     const before = [];
-    for (let i = 1; i <= 14; i++) { const n = sleepOf(H.days[addDays(s, -i)]); if (n) before.push(n.start); }
-    if (before.length < SCORE_BEFORE) return { learning: before.length };
-    const usual = median(before), off = Math.abs(m.start - usual);
-    const hours = share(50, (m.asleep - 240) / 240), steady = share(30, 1 - (off - 30) / 120), wake = share(20, 1 - (m.awake - 10) / 50);
-    return { score: hours + steady + wake, hours: hours, steady: steady, wake: wake, usual: usual, early: usual - m.start };
+    for (let i = 1; i <= 14; i++) { const n = nightOf(addDays(s, -i)); if (n) before.push(n.fellAt); }
+    out.early = null;
+    if (before.length >= SCORE_BEFORE) { out.usual = median(before); out.early = out.usual - m.fellAt; }
+    return out;
   }
   /* how far the bedtimes of the seven nights up to this one spread, once there are three (the card says the same) */
   function bedWeek(s) {
     const v = [];
-    for (let i = 0; i < 7; i++) { const n = sleepOf(H.days[addDays(s, -i)]); if (n) v.push(n.start); }
+    for (let i = 0; i < 7; i++) { const n = nightOf(addDays(s, -i)); if (n) v.push(n.fellAt); }
     if (v.length < 3) return '';
     const lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
     return hi - lo < 10 ? 'Past 7 nights: you fell asleep at about ' + clockAt(lo) + ' each time.'
@@ -1093,7 +1146,7 @@
       b.type = 'button'; b.setAttribute('aria-pressed', s === S.sel ? 'true' : 'false');
       b.appendChild(el('span', 'dn', dayName(s)));
       b.appendChild(el('span', 'dv', (m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate') +
-        (m.sleep ? ' · slept ' + durText(m.sleep.asleep) + (sc && sc.score != null ? ', score ' + sc.score : '') : '') +
+        (m.sleep ? ' · slept ' + durText(m.sleep.actual) + (sc ? ', score ' + sc.score : '') : '') +
         (m.hrv ? ' · HRV ' + m.hrv.avg : '') + (m.stress ? ' · stress ' + m.stress.avg : '') + (m.temp ? ' · skin ' + toF(m.temp.avg).toFixed(1) + ' °F' : '')));
       b.appendChild(el('span', 'ds', m.steps ? comma(m.steps) + ' steps' : ''));
       b.addEventListener('click', ev => {
