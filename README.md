@@ -120,11 +120,11 @@ when GitHub doesn't answer, refuses, or takes them without ever publishing them.
   newest edition isn't today's, and that Check in always has a Health card.
 - `tools/test_read.py` — checks the morning read in a browser with a made-up ring history: what each number counts for,
   that taps and what Health found come first, when it says nothing, and when Today shows it.
+- `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
+  and the real tool, both ways, including what is refused.
 - `tools/test_social.py` — checks the Social tab in a browser with made-up people, as the app and as inside Claude: who
   comes up and when, that one tap checks them off, that a day's person holds still, that every tap is one the agent's
   tool accepts, and that nothing is ever sent.
-- `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
-  and the real tool, both ways, including what is refused.
 - `tools/look.py` — pictures of the main page with a pretend week (nothing real): every view, light and dark, at a
   phone's size, and the harbor at the top through a day and a year; and the same for Health, with a pretend ring (see
   The look).

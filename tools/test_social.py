@@ -142,7 +142,7 @@ def who_comes_up(browser, base):
 
     sunday = WED - datetime.timedelta(days=3)
     ctx, page, _ = open_social(browser, base, lists(people()), on=sunday)
-    check(name(page) == 'Lee Brandt' and 'You’ll likely see Lee today anyway.' in card(page) and 'When you see Lee' in card(page) and 'Something to ask' in card(page),
+    check(name(page) == 'Lee Brandt' and 'You may see Lee today anyway.' in card(page) and 'When you see Lee' in card(page) and 'Something to ask' in card(page),
           'on the day a circle is seen anyway, its people come first, to talk to instead of write to')
     ctx.close()
 
@@ -252,7 +252,7 @@ def the_list(browser, base):
     tap(page, 'soback', id='max'); tap(page, 'sooff', id='max')
     check('Off the list' in text(page, '#view-social') and saved(page).get('sox_max') == 'yes', 'off the list is only set aside')
     tap(page, 'soback', id='max')
-    check('Set aside' not in text(page, '#view-social') and saved(page).get('sox_max') == '', 'and can be brought back')
+    check('Not right now' not in text(page, '#view-social') and saved(page).get('sox_max') == '', 'and can be brought back')
 
     tap(page, 'soaddopen'); page.fill('#soName', 'Jo <b>Finch</b>'); tap(page, 'soaddset', id='c:choir'); tap(page, 'soaddset', id='e:14'); tap(page, 'soaddset', id='h:email')
     check(page.input_value('#soName') == 'Jo <b>Finch</b>', 'choosing doesn\'t lose the name being typed')

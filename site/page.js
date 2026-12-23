@@ -1282,7 +1282,7 @@
     const f = soFirst(x.p);
     if (x.bday === 0) return 'It’s ' + f + '’s birthday today.';
     if (x.bday) return f + '’s birthday was ' + (x.bday === 1 ? 'yesterday' : fWeekday.format(asDate(addDays(todayYMD(), -x.bday)))) + '. A late one still counts.';
-    if (x.met) return 'You’ll likely see ' + f + ' today anyway.';
+    if (x.met) return 'You may see ' + f + ' today anyway.';
     return x.since == null ? '' : 'It’s been ' + soSpan(x.since) + '.';
   }
   const soHow = (x, p) => (x.met ? 'person' : SO_HOW.some(h => h[0] === p.how) ? p.how : 'text');
@@ -1394,7 +1394,7 @@
     };
     return '<section class="sec" aria-labelledby="soP"><h2 class="h" id="soP">Your people' + (here.length ? ' · ' + here.length : '') + '</h2><div>' +
       soCircles().map(c => fold(c.id, c.name, here.filter(p => soCircleOf(p) === c), list => list.map(p => soRow(p, T.t)).join(''))).join('') +
-      fold('away', 'Set aside', away, list => list.map(p => '<div class="mrow"><span><span class="mt">' + esc(p.name) + '</span> <span class="meta">' + (p.off ? 'Off the list' : 'Resting until ' + esc(fMD.format(asDate(p.rest)))) + '</span></span><button class="link" type="button" data-act="soback" data-id="' + esc(p.id) + '">Bring back</button></div>').join('')) + '</div>' +
+      fold('away', 'Not right now', away, list => list.map(p => '<div class="mrow"><span><span class="mt">' + esc(p.name) + '</span> <span class="meta">' + (p.off ? 'Off the list' : 'Resting until ' + esc(fMD.format(asDate(p.rest)))) + '</span></span><button class="link" type="button" data-act="soback" data-id="' + esc(p.id) + '">Bring back</button></div>').join('')) + '</div>' +
       (S.soAdd ? soForm() : '<div class="row"><button class="btn small" type="button" data-act="soaddopen">Add someone</button></div>') +
       (here.length ? '<p class="meta">The page picks by itself: birthdays first, then whoever it has been longest with, for how often you like to be in touch.</p>' : '') + '</section>';
   }
