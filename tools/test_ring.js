@@ -216,19 +216,25 @@ t('a day of stress or HRV, a reading every half hour', () => {
   assert.strictEqual(Ring.halfHourReader().partial(), null);
 });
 
-t('skin temperature, on the hour and at half past', () => {
+t('skin temperature: every day the ring keeps, each reading at its own half hour', () => {
+  // a day is 50 bytes: how many days ago, 30 (the minutes between readings), then 48 readings from midnight on
   // r / 10 + 20 degrees Celsius: 140 is 34.0; 0 is no reading
-  const day = ago => [ago].concat(...Array.from({ length: 24 }, (_, h) => (h < 2 ? [140 + h, 0] : [0, 0])));
-  const body = day(1).concat(day(0));
-  const p = Uint8Array.from([0xbc, 0x25, body.length, 0, 0, 0].concat(body));
-  const days = Ring.tempDays(p);
-  assert.strictEqual(days.length, 2);
-  assert.deepStrictEqual(days[0], { ago: 1, halves: [[0, 34], [2, 34.1]] });
-  assert.strictEqual(days[1].ago, 0);
-  // a short answer (not one whole day: under 49 bytes) is no log, and readings that can't be skin are left out
+  const day = (ago, f) => [ago, 30].concat(Array.from({ length: 48 }, (_, k) => f(k)));
+  const answer = body => Uint8Array.from([0xbc, 0x25, body.length & 255, body.length >> 8, 0, 0].concat(body));
+  // turned on at 10:30 PM, a full week since, and today up to 8 AM
+  const week = [day(6, k => (k >= 45 ? 141 : 0))].concat([5, 4, 3, 2, 1].map(ago => day(ago, k => 130 + (k % 10))), [day(0, k => (k < 16 ? 142 : 0))]);
+  const days = Ring.tempDays(answer([].concat(...week)));
+  assert.deepStrictEqual(days.map(d => [d.ago, d.halves.length]), [[6, 3], [5, 48], [4, 48], [3, 48], [2, 48], [1, 48], [0, 16]]);
+  assert.deepStrictEqual(days[0].halves, [[45, 34.1], [46, 34.1], [47, 34.1]]);
+  assert.deepStrictEqual([days[1].halves[0], days[1].halves[1], days[1].halves[47]], [[0, 33], [1, 33.1], [47, 33.7]]);
+  assert.deepStrictEqual(days[6].halves[15], [15, 34.2]);
+  // a day with no reading at all (the ring on its charger) doesn't end the week, and nothing of it lands on another day
+  const gap = Ring.tempDays(answer([].concat(day(2, () => 140), day(1, () => 0), day(0, k => (k ? 0 : 139)))));
+  assert.deepStrictEqual(gap.map(d => [d.ago, d.halves.length]), [[2, 48], [1, 0], [0, 1]]);
+  // a short answer is no log, a day laid out another way is left out, and so are readings that can't be skin
   assert.deepStrictEqual(Ring.tempDays(Uint8Array.from([0xbc, 0x25, 10, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9])), []);
-  const odd = [0, 30, 250].concat(new Array(46).fill(0));
-  assert.deepStrictEqual(Ring.tempDays(Uint8Array.from([0xbc, 0x25, odd.length, 0, 0, 0].concat(odd)))[0].halves, []);
+  assert.deepStrictEqual(Ring.tempDays(answer([1].concat(new Array(49).fill(140)))), []);
+  assert.deepStrictEqual(Ring.tempDays(answer(day(0, k => (k === 0 ? 30 : k === 1 ? 250 : 0))))[0].halves, []);
 });
 
 console.log(n + ' checks passed');

@@ -167,10 +167,13 @@ which is why this page lives only here.
   setting with `36 01`, `38 01` and `3A 03 01`); The ring can turn each off, and the page remembers the choice. Stress
   (`37`, today only) and HRV (`39` and how many days ago) come over the main channel as five pieces: a header, then
   one value per half hour from midnight (12 in the first piece, 13 in each of the other three), 0 meaning none and a
-  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25`): for each day, how
-  many days ago, then two readings an hour, each tenths of a degree above 20 °C. Gadgetbridge lists temperature only
-  for the R05 and R09; the maker lists it for the COLMI Ring 2. A ring that doesn't answer a setting is left alone,
-  and The ring says so. Calories come with the steps.
+  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25`), 50 bytes a day,
+  oldest day first: how many days ago, the minutes between readings (30), then 48 readings from midnight on, each
+  tenths of a degree above 20 °C. (react-native-colmi-ring, https://www.npmjs.com/package/react-native-colmi-ring,
+  MIT licence, confirmed that layout from messages recorded off a ring. Until December 23, 2026 the page took a day for
+  49 bytes, so only the oldest day came in, half an hour late, and skin temperature seemed to stop after its first
+  evening.) Gadgetbridge lists temperature only for the R05 and R09; the maker lists it for the COLMI Ring 2. A ring that
+  doesn't answer a setting is left alone, and The ring says so. Calories come with the steps.
 - **Worth a look** compares the day (for the night, the hours before waking) with the middle of the ring's own
   previous 14 days, once it has five: skin 0.5 °C or more warmer overnight, resting heart rate 5 or more beats
   higher, overnight HRV 20% or more lower. Two or more together get a short note that such changes often come a day

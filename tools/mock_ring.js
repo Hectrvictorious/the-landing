@@ -104,11 +104,12 @@
     send(pk(cmd, [1, 30].concat(v.slice(0, 12))));
     for (let n = 2; n <= 4; n++) send(pk(cmd, [n].concat(v.slice(12 + (n - 2) * 13, 12 + (n - 1) * 13))));
   }
-  /* skin temperature, on the hour and at half past: about 34 °C at night and 33 by day (r = (°C - 20) * 10) */
+  /* skin temperature, on the hour and at half past: about 34 °C at night and 33 by day (r = (°C - 20) * 10). Each day is
+     50 bytes, as on the real rings: how many days ago, 30 (the minutes between readings), and 48 readings. */
   function tempPacket() {
     const body = [];
-    [1, 0].forEach(ago => {
-      body.push(ago);
+    [3, 2, 1, 0].forEach(ago => {
+      body.push(ago, 30);
       for (let h = 0; h < 24; h++) for (let k = 0; k < 2; k++) {
         const half = h * 2 + k;
         body.push(ago === 0 && half >= nowHalf() ? 0 : h < 7 ? 140 + (half % 3) : 130 + (half % 4));

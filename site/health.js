@@ -629,10 +629,13 @@
   /* Skin temperature, two readings an hour, for the days the ring keeps. */
   async function readTemp() {
     const p = await askBig(R.BIG.TEMP, 6000);
-    S.tempRead = { at: Date.now(), bytes: p ? p.length : 0 };
+    const days = p ? R.tempDays(p) : [];
+    /* for "Copy the details for Claude": how long the answer was, how many days it gave, and how it begins (its header
+       and the first day's two leading numbers, no readings), so a ring laid out another way can be worked out */
+    S.tempRead = { at: Date.now(), bytes: p ? p.length : 0, days: days.length, head: p ? R.hex(p.slice(0, 8)) : '' };
     if (!p) return false;
     const t = todayS();
-    R.tempDays(p).forEach(d => { if (d.halves.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).temp = d.halves; });
+    days.forEach(d => { if (d.halves.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).temp = d.halves; });
     return true;
   }
   /* The blood oxygen the ring measured by itself, an hour at a time. */
@@ -1279,7 +1282,7 @@
       'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?') + (EMBED ? ' · opened over The Landing' : ''),
       'Remembering: ' + rememberText() + ' · watching for the ring: ' + (canWatch() || (typeof BluetoothDevice !== 'undefined' && 'watchAdvertisements' in BluetoothDevice.prototype) ? 'yes' : 'no'),
       'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + onOff(S.o2Set) + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
-      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature answer ' + S.tempRead.bytes + ' bytes)' : '') +
+      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature answer ' + S.tempRead.bytes + ' bytes, ' + S.tempRead.days + ' days read' + (S.tempRead.head ? ', begins ' + S.tempRead.head : '') + ')' : '') +
         ' · today: ' + counts(todayS()) + ' · sent to Claude: ' + (S.ringFields.length ? S.ringFields.join(', ') : 'not the newer ones yet'),
       'Last blood oxygen try: ' + (H.o2last ? whenText(H.o2last.at) + ', ' + (H.o2last.got && H.o2last.got.length ? 'readings ' + H.o2last.got.join(' ') : 'no reading' + (H.o2last.err ? ' (ring said not sitting right)' : '')) : 'none yet'),
       (H.o2last && H.o2last.lines ? H.o2last.lines.join('\n') : ''),
