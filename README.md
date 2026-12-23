@@ -40,31 +40,60 @@ simply early; after 9, plainly, in red) and offers Check now. Check in has a Hea
   (ntfy.sh) as before.
 - The agent also asks the site's workflow to add the edition to the site's sealed copy, but the phone doesn't wait
   for that. From the daily scheduled task GitHub refuses the request (403), and GitHub runs the workflow's own timer
-  only every few hours, so the site's copy can be hours behind. It is a fallback and the long-term store for taps.
+  only every few hours, so the site's copy can be hours behind with an edition. For editions it is a fallback; for taps
+  it is where the agent collects them.
   The agent pushes with a GitHub key limited to this repository (Contents and Actions, read and write). The key is
   kept in the private page's `meta/github` document, never in this repository, and the tool never prints it. When it
   expires, make a new one the same way and replace it there.
-- Every tap in the app is saved on the device first, then sent back through the relay, sealed. The next morning the
-  agent opens those, checks each one against a short list of things a tap may change, and applies them.
+- Every tap in the app is saved on the device first, then handed to GitHub, sealed (see Taps go through GitHub). At
+  the next pass the agent opens those, checks each one against a short list of things a tap may change, and applies them.
 - Every section ends with **Note to Claude**. A note is an ordinary tap: it goes into the inbox (ref `note/<view>/<section>`)
   and the next pass answers it in `meta/notes`, which comes back with the edition. **Got it** clears an answer.
-- "Sealed" means AES-GCM with a 256-bit key. The key exists only on the owner's devices and in his private Claude
+- "Sealed" means AES-GCM with a 256-bit key. The key exists only on the owner's devices and in the owner's private Claude
   page. It reaches a device in the link that sets it up, after the `#`, and that part of a link never reaches a server.
   The relay, GitHub and anyone reading this repository see only ciphertext.
-- The relay forgets a message after about 12 hours, so the workflow keeps a sealed copy of the newest editions and
-  the recent taps in `data/sync.json`. That file is published with the site but never committed, so there is no
-  history of it here.
-- Taps travel on a relay address made from the key, so only the owner's devices and the agent know it. The workflow
-  reads it from the repository's locked secret `TAP_ADDRESS` (it is never written in this repository), and
-  `data/sync.json` carries only a short check of it. Until December 2026 the first address was written in the
-  workflow, so the app moved to a second, private one: it keeps using the first until the site's copy shows the check
-  of the private one, then moves, sends again any tap the copy doesn't hold yet, and reads both for two weeks.
-  Until the secret is added, a linked app shows how under Horizon, **This device**, with a **Copy the address** button.
+- The workflow keeps a sealed copy of the newest editions and the recent taps in `data/sync.json`. That file is
+  published with the site but never committed, so there is no history of it here.
+- The relay (ntfy.sh) has two jobs left: it carries an edition when the agent can't reach GitHub, and the taps of
+  another of the owner's apps, which isn't a web page. It forgets a message after about 12 hours. The app and the agent
+  read two addresses there, both made from the key. The private one is also in the repository's locked secret
+  `TAP_ADDRESS`, for the workflow (it is never written in this repository, and `data/sync.json` carries only a short
+  check of it). The first was written in the workflow until December 2026, but the other app still uses it.
 - The relay allows each internet address a set number of messages a day. An agent's sandbox shares its addresses
   with many others, and by December 2026 they were over that limit most mornings, which is why editions now go
   through GitHub. When the relay fallback is used, `landing_sync.py` posts over a fresh connection until one is
-  accepted. The app does the same in its own way: a refused tap waits on the device and
-  goes out again by itself.
+  accepted.
+
+## Taps go through GitHub
+
+On December 16, 2026 the relay stopped taking messages from web pages, to end abuse of it. Reading still works, and so
+does posting from programs that aren't web pages, but from that day every tap made in the app was refused, in a way a
+page isn't even told about. So taps now travel the way editions do:
+
+1. Fifteen seconds after the last tap, or at once when the app is put away, the app starts this repository's workflow
+   through GitHub's interface, with the sealed taps as its input. While the app is in use that is once every two
+   minutes at most.
+2. The workflow first runs `tools/take_taps.py`, which checks each one's shape and key fingerprint and keeps it for six
+   days on the `taps` branch (one commit, replaced every time, so no history builds up). Then the taps go into
+   `data/sync.json`, where the agent collects them. The site is published again only if there is something new. Starts
+   wait in line (`queue: max`), so a new one never pushes out one that still holds taps.
+3. The app looks for its taps in that copy. One that isn't there after twenty minutes is handed over again, then after
+   an hour, then every three hours. The same tap twice does no harm.
+
+A tap stays on the device until an edition says it is in, however long that takes. (Until December 2026 the app let
+go of its own taps after two weeks, sent or not.) The agent turns away taps older than 15 days, or as many as the
+newest edition says in `tapDays`, so from two days before that the app holds a tap back instead of losing it.
+`landing_sync.py` here takes them up to 40 days; that counts once the daily task's pin is moved up to it.
+
+GitHub takes this from a web page only with a key, so each device needs one, once. The app asks for it at the top of
+Today when there are taps to hand over; **Open GitHub** there opens the form filled in. It is a fine-grained key for
+this repository alone, with Actions (read and write) and nothing else, so it can start and stop this repository's jobs
+but can't change code, settings or secrets. It is kept on that device only and sent to GitHub's interface only, and
+**Unlink this device** removes it. To take it back, delete it on GitHub, under Settings, Developer settings,
+Fine-grained tokens: its name is "The Landing taps" and when it was made.
+
+When taps can't leave, the top of Today says so: at once when a key is needed or GitHub turns it away, and after a day
+when GitHub doesn't answer, refuses, or takes them without ever publishing them.
 
 ## What's in here
 
@@ -75,8 +104,13 @@ simply early; after 9, plainly, in red) and offers Check now. Check in has a Hea
 - `tools/landing_sync.py` — the agent's side: `ask`, `unpack` and `pack` trade sealed pictures with the page (above),
   `collect` brings the phone's taps in, `publish` sends an edition out (to the `editions` branch, or the relay as a
   fallback).
-- `tools/merge_sync.py` — the workflow's side: refreshes the sealed copy. It never sees the key.
-- `.github/workflows/site.yml` — publishes the site on every push, and every half hour refreshes the sealed copy.
+- `tools/take_taps.py`, `tools/merge_sync.py` — the workflow's side: the first keeps the sealed taps `app.js` hands over,
+  the second refreshes the sealed copy. Neither ever sees the key.
+- `.github/workflows/site.yml` — publishes the site on every push, takes the taps the app hands over, and on a timer
+  refreshes the sealed copy.
+- `tools/test_taps.py` — rehearses the taps' whole way, with pretend taps: the app in a browser at its real addresses, a
+  pretend GitHub and relay with their real rules, the workflow's own steps, and the agent's tool, both the one the daily
+  task is pinned to and the one here. `tools/test_relay.py` checks what is left of the relay.
 - `tools/test_ring.js`, `tools/test_ring_rule.py`, `tools/test_health.py` (with `tools/mock_ring.js`) — checks for the
   Health page: the ring's messages, the agent's rule for ring taps, and the page itself in a browser with a pretend ring.
 - `tools/test_page.py` — checks the main page in a browser, as the app and as inside Claude: what it says when the
@@ -125,10 +159,10 @@ which is why this page lives only here.
   and bedtime within half an hour, resting heart rate within 3 beats, steps within a fifth and HRV within 15% count as
   usual), one small idea when something is off, what Health found worth a look about last night (Health keeps the same
   words in this phone's storage), and a chart of the last seven days for the sleep score, sleep, the bedtime (when
-  sleep began), deep sleep, REM sleep, resting heart rate, steps and HRV with the usual as a dashed line. Deep and REM
-  sleep stay out of the score (stage minutes are the ring's roughest numbers); the sentence names them only when they
-  run below the usual (by a fifth, and at least 15 minutes). Under the score: what last night's was made of; under the
-  bedtime: how far the week's bedtimes spread. A tap on a day shows that day's numbers. Health keeps a short summary
+  sleep began), deep sleep, REM sleep, resting heart rate, steps and HRV with the usual as a dashed line. The sentence
+  names deep and REM sleep only when they run below the usual (by a fifth, and at least 15 minutes). Under the score:
+  what last night's was made of; under the bedtime: how far the week's bedtimes spread. A tap on a day shows that
+  day's numbers. Health keeps a short summary
   of every day it holds for this. When Chrome already knows the ring, the app starts Health out of sight as it opens,
   and Health reads the ring once quietly (no live reading, no chooser, no retries until Health is opened), then tells
   the page it saved, so the card has this morning's numbers. It reads again when the app comes back to the front and
@@ -146,13 +180,18 @@ which is why this page lives only here.
   nights spread. The first time a ring says it doesn't check blood oxygen
   by itself (`2C 01`), the page turns that on (`2C 02 01`), as the maker's app offers to; The ring can turn it off,
   and the page remembers the choice.
-- The sleep score (0 to 100) is built the way Apple's is, from the three parts Apple names, with The Landing's own
-  counting (Apple doesn't publish its own): hours asleep 50 points (all from 8 hours, none at 4 hours or less), a
-  steady bedtime 30 (all within half an hour of the usual, the middle of up to 14 nights before; none at 2 h 30 m
-  away; a night needs 3 nights before it) and wake-ups 20 (all with 10 minutes awake or less, none at an hour; rings
-  miss short wake-ups, so this part runs high). The words are Apple's: Very low up to 40, Low up to 60, OK up to 80,
-  High up to 95, Very high above. Health (`sleepScore`) and the card (`sleepScoreOf` in `page.js`) count it the same
-  way from the same nights, so the two always agree.
+- The sleep score (0 to 100) is built like Samsung Health's since December 19, 2026, from the five parts Samsung
+  names, with The Landing's own counting (Samsung doesn't publish its own, so the weights were fitted to a night that a
+  Galaxy Watch scored too): time asleep 40 points (all from 7 h 45 m, none at 4 hours or less), falling asleep 20 (all
+  within 15 minutes, none at 1 h 15 m, half when the ring couldn't tell), deep sleep 15 and REM sleep 15 (all at a
+  fifth of the night or more) and time awake 10 (all at 20 minutes or less, none at 1 h 20 m). The words are Samsung's:
+  Excellent 90 and up, Good 80 to 89, Fair 70 to 79, Attention below 70. A steady bedtime is shown beside the score, not
+  in it. Health (`scoreOfNight`) and the card (`sleepScoreOf` in `page.js`) count it the same way from the same nights,
+  so the two always agree.
+- A ring reads lying still as sleep, so Health counts the night from when heart rate settles (`nightOf`): the first two
+  readings in a row within 10 beats of the night's lowest half hour, looked for in the first two hours. The ring's
+  sleep before that counts as falling asleep and comes off the time asleep, light sleep first. It needs the ring's
+  heart rate log every 10 minutes or more often; with a sparser log the ring's own night stands.
 - Blood oxygen on demand asks the way QRing does (`69 03 25`) and, if 40 seconds bring no number, once more the plain
   way other COLMI clients use (`69 03 01`); the way that worked is asked first next time. Everything the ring sends
   during the last try is kept under Ring details, so **Copy the details for Claude** shows what a ring that still says
@@ -190,7 +229,11 @@ which is why this page lives only here.
   deep, light, REM and awake) and `hrv`, `stress` and `temp` as `[minute, value]` pairs (5 to 250 ms, 1 to 100, and
   25 to 42 °C). The daily task runs the tool pinned by hash, and an older tool turns away a whole day with a field it
   doesn't know, so the phone sends these only once the private page's `meta/config.ringFields` lists them
-  (`["sleep", "hrv", "stress", "temp"]`), which is set when the task's pinned tool is moved up to this one.
+  (`["sleep", "hrv", "stress", "temp"]`), which is set when the task's pinned tool is moved up to this one. Since
+  December 19, 2026 the tool also knows two more parts of the night: `fall` (minutes it took to fall asleep, left out
+  when the ring couldn't tell) and `ringStart` (when the ring itself said sleep began). The task's pinned tool is older
+  than that, so the phone sends those two only once `ringFields` also has `"fall"`: add it in the same step that moves
+  the pin, never before.
 - The COLMI Ring 2 names itself "COLMI Ring 2" (not R02_ and four letters) and speaks the same language. Once a
   phone pairs a ring in its own Bluetooth settings, as the QRing app does, the phone keeps it connected and Chrome
   can't see it, so until a ring's first good connection, and whenever Chrome's list closes with no ring picked, the
@@ -241,13 +284,15 @@ That button opens in the phone's default browser. To have the app in a different
 The key is also picked up if it arrives late: the address changes while the page is open, or another tab on the same
 phone gets linked.
 
+The first time there are taps to send, the device asks for its GitHub key (see Taps go through GitHub).
+
 ## Starting over with a new key
 
 Generate 32 random bytes (base64url), store them in the private page's settings, and change `SYNC_FP` in the
-workflow: the first 8 hex digits of the key's SHA-256. Link the devices again. Then put the new key's private relay
-address in the repository secret `TAP_ADDRESS`: a linked app shows it under Horizon, **This device**, with a copy
-button, until the site has it. (It is `tl` followed by the first 30 hex digits of the SHA-256 of `relay2:` plus the
-key text. Never write it in the repository.) Old messages become unreadable.
+workflow (it is there twice): the first 8 hex digits of the key's SHA-256. Link the devices again. Then put the new
+key's private relay address in the repository secret `TAP_ADDRESS`. (It is `tl` followed by the first 30 hex digits of
+the SHA-256 of `relay2:` plus the key text. Never write it in the repository.) Everything works without that too, since
+the relay is only a fallback. Old messages become unreadable.
 
 ## If GitHub emails that the scheduled workflow was disabled
 

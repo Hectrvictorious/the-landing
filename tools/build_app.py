@@ -35,7 +35,7 @@ if len(re.findall(r'<!doctype html', html, re.I)) != 1 or len(re.findall(r'<head
     sys.exit('the page should be one document with one head and one body')
 
 csp = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://ntfy.sh https://raw.githubusercontent.com; "
+       "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://ntfy.sh; "
        "manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'")
 head = '\n'.join([
     '<meta http-equiv="Content-Security-Policy" content="' + csp + '">',

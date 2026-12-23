@@ -544,7 +544,10 @@ def main():
         hist = page.evaluate('window.LandingHealth.history()')
         yday = sorted(hist['days'])[-2]
         doc = page.evaluate('(d => window.LandingHealth.docFor(d))(' + json.dumps(yday) + ')')
-        check(doc.get('sleep', {}).get('asleep', 0) > 0 and doc['sleep']['start'] == 0 and doc['sleep']['ringStart'] < 0 and doc['sleep']['fall'] > 0, 'with meta/config.ringFields set, the corrected night goes to Claude, with what the ring said (' + json.dumps(doc.get('sleep')) + ')')
+        check(doc.get('sleep', {}).get('asleep', 0) > 0 and doc['sleep']['start'] == 0, 'with meta/config.ringFields set, the corrected night goes to Claude (' + json.dumps(doc.get('sleep')) + ')')
+        # The run's tool is pinned: the copy it has had since December 12, 2026 knows these seven parts of a night and
+        # turns away the whole day over any other
+        check(set(doc['sleep']) == {'start', 'end', 'asleep', 'deep', 'light', 'rem', 'awake'}, "with only the parts the run's tool has always known, until ringFields names more (" + ', '.join(doc['sleep']) + ')')
         check(len(doc.get('hrv', [])) >= 20 and len(doc.get('temp', [])) >= 20, 'and the day\'s HRV and skin temperature, half hour by half hour')
         today = sorted(hist['days'])[-1]
         half = page.evaluate(NOW_HALF)
@@ -560,6 +563,35 @@ def main():
         check('with sleep, HRV, stress and skin temperature' in page.inner_text('#claudeNote'), 'the Claude section says they go too')
         check(not errors, 'no errors sending the newer numbers' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
+
+        # ---------- a run whose tool also takes how long falling asleep took ----------
+        # two pretend histories: a log every five minutes, where heart rate settles 50 minutes in, and one every half hour,
+        # too sparse to tell
+        nights = '''(sparse => {
+          const pad = x => String(x).padStart(2, '0'), ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+          const days = {};
+          for (let i = 0; i <= 2; i++) {
+            const d = new Date(); d.setDate(d.getDate() - i);
+            days[ymd(d)] = { hr: { range: 5, v: Array.from({ length: 288 }, (_, k) => (sparse && k % 6 ? 0 : k < 6 ? 78 : k < 84 ? 56 + (k % 3) : k > 275 ? 80 : 74)) },
+              sleep: { start: -20, end: 400, st: [[2, 150], [3, 70], [5, 12], [4, 70], [2, 118]] } };
+          }
+          localStorage.setItem('tl.ring', JSON.stringify({ v: 1, days: days, device: { id: 'x', name: 'COLMI Ring 2', ok: 1 } }));
+        })'''
+        for sparse in ('false', 'true'):
+            ctx, page, errors = open_page(browser, base, {'ringFields': ['sleep', 'hrv', 'stress', 'temp', 'fall']})
+            page.evaluate(nights + '(' + sparse + ')'); page.reload()
+            page.wait_for_function('() => window.__sent.length >= 3', timeout=8000)
+            sent = page.evaluate('window.__sent')
+            night = sent[1]['data']['sleep']
+            if sparse == 'false':
+                check(night['fall'] == 50 and night['start'] == 30 and night['ringStart'] == -20, 'once ringFields names "fall", the night says how long falling asleep took and when the ring said it began (' + json.dumps(night) + ')')
+            else:
+                check('fall' not in night and night['start'] == night['ringStart'] == -20, 'and when the ring\'s log is too sparse to tell, that number is left out, never sent empty (' + json.dumps(night) + ')')
+            why = [landing_sync.check_op({'id': 'testtesttest', 'ts': int(__import__('time').time() * 1000), 'w': 'set', 'p': x['path'], 'd': x['data']}, {}) for x in sent]
+            check(why == [None] * len(sent), 'and this tool takes every such day (' + str(why) + ')')
+            check('with sleep, HRV, stress and skin temperature' in page.inner_text('#claudeNote'), 'the Claude section still says they go too')
+            check(not errors, 'no errors sending those nights' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+            ctx.close()
 
         # ---------- a night off this ring's usual ----------
         ctx, page, errors = open_page(browser, base, {})
