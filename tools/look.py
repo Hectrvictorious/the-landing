@@ -24,7 +24,30 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_health import FAILS, MOCK, ROOT, check, chrome, serve  # noqa: E402
 
 ET = ZoneInfo('America/New_York')
-VIEWS = ['today', 'checkin', 'life', 'loops', 'horizon']
+VIEWS = ['today', 'checkin', 'social', 'life', 'loops', 'horizon']
+
+
+def pretend_people(D):
+    """Made-up people for the Social tab, by circle, the way meta/social keeps them. Real names stay in the private page."""
+    who = lambda order, name, circle, every, last, how='text', **more: dict({'name': name, 'circle': circle, 'order': order, 'every': every, 'last': last, 'how': how}, **more)
+    return {
+        'circles': [{'id': 'family', 'name': 'Family'}, {'id': 'friends', 'name': 'Friends'}, {'id': 'choir', 'name': 'Choir', 'day': 6}],
+        'after': ['a chapter of your book', 'ten minutes at the piano'],
+        'people': {
+            'mom': who(1, 'Mom', 'family', 7, D(-9), 'call', asks=['How is the garden doing?', 'What are you reading?']),
+            'ray': who(2, 'Uncle Ray', 'family', 30, D(-12), 'email', first='Ray', about='He is planning a trip in the spring.', birthday=D(5)[5:]),
+            'avery': who(3, 'Avery Lane', 'family', 14, D(-6)),
+            'dana': who(4, 'Dana Whitfield', 'friends', 14, D(-23), about='You talked about a walk by the lake, and Dana was going to pick the day.',
+                        words=['Hey Dana! I am still up for that walk by the lake. Does Saturday work, or is Sunday better?', 'Hi Dana! How is the new job treating you?'],
+                        note='The dog is called Biscuit.'),
+            'theo': who(5, 'Theo Marsh', 'friends', 30, D(-26), about='Theo sent you a song to listen to.'),
+            'priya': who(6, 'Priya Nolan', 'friends', 60, D(-51), 'email'),
+            'lou': who(7, 'Lou Ferris', 'choir', 14, D(-15)),
+            'grace': who(8, 'Grace Tilden', 'choir', 30, D(-24)),
+            'gracem': who(9, 'Grace Moreno', 'choir', 30, D(-4)),
+            'sam': who(10, 'Sam Ortega', 'choir', 60, D(-20), rest=D(21)),
+        },
+    }
 
 
 def pretend(today, hour=10):
@@ -118,6 +141,9 @@ def pretend(today, hour=10):
             'rhythm': [{'id': 't1', 'label': 'Walk'}, {'id': 't3', 'label': 'Practice'}],
         },
         'meta/status': {'next': 'Next: the after-lunch update, about 1:15 PM.'},
+        'meta/social': pretend_people(D),
+        'checkins/' + D(-1): {'date': D(-1), 'so_lou': 'done'},
+        'checkins/' + D(-3): {'date': D(-3), 'so_mom': 'done', 'so_theo': 'later'},
         'meta/notes': {'items': [{'id': 'n1', 'key': 'today/coming-up', 'title': 'Coming up', 'said': 'Can this show two weeks?', 'reply': 'It can: tap Show more under Coming up.', 'at': at(0, 8, 14)}]},
     }
     # the ring's last ten days, the way the Health page keeps them on the phone (a night's start is minutes from that

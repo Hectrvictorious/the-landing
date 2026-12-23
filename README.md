@@ -120,6 +120,9 @@ when GitHub doesn't answer, refuses, or takes them without ever publishing them.
   newest edition isn't today's, and that Check in always has a Health card.
 - `tools/test_read.py` — checks the morning read in a browser with a made-up ring history: what each number counts for,
   that taps and what Health found come first, when it says nothing, and when Today shows it.
+- `tools/test_social.py` — checks the Social tab in a browser with made-up people, as the app and as inside Claude: who
+  comes up and when, that one tap checks them off, that a day's person holds still, that every tap is one the agent's
+  tool accepts, and that nothing is ever sent.
 - `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
   and the real tool, both ways, including what is refused.
 - `tools/look.py` — pictures of the main page with a pretend week (nothing real): every view, light and dark, at a
@@ -151,6 +154,27 @@ instead of once.
   something on Health sticks out of a small screen.
 - The styles and `page.js` are built from the private page in Claude, so a change to the look goes into the private
   page too before the app is next rebuilt from it.
+
+## Social: one person a day
+
+A tab since December 2026, made like the one thing on Today: one person, why now, the first two minutes, words to start
+from, and one tap to check them off.
+
+- **Who comes up.** Everyone has a rhythm, from every week to each season. The page picks whoever is furthest along
+  theirs. A birthday comes before everything, and still counts for three days. On the day the owner sees a circle of
+  people anyway (choir practice, say) they come first, with something to ask instead of something to write. The morning edition
+  can choose someone itself, with a reason and words for the day.
+- **No scolding.** Not today is taken at its word: that person stays away for three days. No misses are counted, and the
+  small 1 on the tab goes away with the first person reached, or with Not today. Two more people are offered under the
+  card for a day when it's easy, and then it stops.
+- **Nothing is sent.** Start a message opens the phone's own share list with the words in it, and Copy copies them.
+  Changing them and sending them is the owner's part, and only a tap on I did it marks someone as reached.
+- **Where the names live.** The list is one document, `meta/social`, sealed like every other note. No name is in this
+  repository, and the tests and pictures use made-up people. What the document holds is described above `soPeople()` in
+  `page.js`.
+- **Taps.** The phone can't write that document. Every tap there is a plain field in the day's check-in
+  (`checkins/<date>`, names starting with `so`), which the agent's tool already takes. `soPeople()` lays those over the
+  list, and the page inside Claude moves finished days into it, one person at a time, only what changed.
 
 ## Health: the smart ring
 

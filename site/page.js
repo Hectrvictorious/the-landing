@@ -6,7 +6,7 @@
   const hex = c => (/^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#8a96a0');
   const safeUrl = u => (/^https:\/\//i.test(String(u || '')) ? u : '');
 
-  const VIEWS = ['today', 'checkin', 'life', 'loops', 'horizon'];
+  const VIEWS = ['today', 'checkin', 'social', 'life', 'loops', 'horizon'];
   const isView = v => VIEWS.indexOf(v) >= 0;
 
   const S = {
@@ -18,6 +18,7 @@
     habits: {}, gotHabits: false, hEdit: null, hArm: null, hWhy: false,
     add: '', addR: { due: '', time: '', repeat: '' }, addC: { ans: 'yesno', freq: 'daily', days: [] }, addO: '', remAll: false, mArm: null,
     tts: null, speaking: false, dict: null, listening: false, sample: null,
+    social: null, gotSocial: false, soDays: {}, gotSoDays: false, soWord: { id: '', n: 0 }, soWho: '', soOpen: {}, soNote: '', soAdd: null,
     notes: {}, n2c: '', n2cMeta: {}, n2cSeen: {}
   };
 
@@ -152,7 +153,7 @@
      key, title, said, reply, at}]}. The answer shows under the section it was about and, until he taps Got it, at the top
      of Today. Got it adds an inbox answer with ref "seen/<id>"; the next pass then takes that answer out of meta/notes.
      Every write here is one the phone app may make. */
-  const VIEW_NAME = { today: 'Today', checkin: 'Check in', life: 'Life', loops: 'Loops', horizon: 'Horizon' };
+  const VIEW_NAME = { today: 'Today', checkin: 'Check in', social: 'Social', life: 'Life', loops: 'Loops', horizon: 'Horizon' };
   const unesc = s => String(s).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
   const n2cSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'section';
   const n2cId = k => 'n2c-' + String(k).replace(/[^A-Za-z0-9_-]/g, '-');
@@ -240,6 +241,7 @@
     trophy: '<path d="M8 4.5h8V9a4 4 0 0 1-8 0z"/><path d="M8 6.5H5.5A2.5 2.5 0 0 0 8 10M16 6.5h2.5A2.5 2.5 0 0 1 16 10M12 13v3.5M9 20h6M10 16.5h4"/>',
     pencil: '<path d="M4.5 19.5l1-4.3L15.8 4.9a2 2 0 0 1 2.9 2.9L8.4 18.1z"/><path d="M13.8 6.9l2.9 2.9"/>',
     heart: '<path d="M12 19.5s-7-4.3-7-9.6A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.3c0 5.3-7 9.6-7 9.6z"/>',
+    people: '<circle cx="9" cy="8.5" r="3.3"/><path d="M3.2 19c.4-3.4 2.7-5.200 5.800-5.200s5.400 1.800 5.800 5.200M15.300 5.500a3.100 3.100 0 0 1 0 6M17.200 14.300c2 .6 3.300 2.200 3.600 4.700"/>',
     plus: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
     bolt: '<path d="M13 3.5L5.5 13.5H11l-1 7 7.5-10H12z"/>',
     habit: '<path d="M18.5 9A7 7 0 0 0 6 7.5M5.5 15A7 7 0 0 0 18 16.5"/><path d="M6 4v3.8h3.8M18 20v-3.8h-3.8"/>',
@@ -264,7 +266,8 @@
   const svgI = (n, cls) => '<svg' + (cls === '' ? '' : ' class="' + (cls || 'i') + '"') + ' viewBox="0 0 24 24" aria-hidden="true">' + (ICO[n] || ICO.dot) + '</svg>';
   const tile = (n, hue) => '<span class="ico ' + hue + '" aria-hidden="true">' + svgI(n, '') + '</span>';
   /* each section title's icon and colour, by its id; the ones without an id, by how the title begins */
-  const HEADS = { rmH: 'bell amber', bkH: 'back violet', tH: 'list spruce', qH: 'ask coral', n2cH: 'chat violet', fH: 'spark teal', cH: 'cal blue',
+  const HEADS = { soM: 'people teal', soL: 'list spruce', soW: 'calok blue', soP: 'people teal',
+    rmH: 'bell amber', bkH: 'back violet', tH: 'list spruce', qH: 'ask coral', n2cH: 'chat violet', fH: 'spark teal', cH: 'cal blue',
     capH: 'pencil spruce', wH: 'trophy green', ciRg: 'heart rose', ciA: 'plus spruce', ciN: 'bolt amber', ciH: 'habit green', ciQ: 'ask coral',
     ciU: 'toggle coral', ciW: 'calok blue', ciR: 'pulse rose', ciC: 'moon violet', ciD: 'dots green', ciK: 'bulb amber', ciF: 'star slate', apH: 'phone slate' };
   const HEAD_TITLES = [[/^Needs a yes or no/, 'toggle coral'], [/^This week/, 'cal blue'], [/^Later/, 'cal slate'], [/^No date/, 'stack slate'],
@@ -298,6 +301,7 @@
     VIEWS.forEach(v => { $('view-' + v).hidden = S.view !== v; });
     if (S.view === 'today') renderToday();
     else if (S.view === 'checkin') renderCheckin();
+    else if (S.view === 'social') renderSocial();
     else if (S.view === 'life') renderLife();
     else if (S.view === 'loops') renderLoops();
     else renderHorizon();
@@ -334,6 +338,7 @@
     const c = $('loopCount'); c.hidden = !n; c.textContent = n;
     const q = openAsks().length;
     const a = $('askCount'); a.hidden = !q; a.textContent = q > 9 ? '9+' : q;
+    $('socialCount').hidden = !soWaits();
   }
 
   function stateNotice() {
@@ -1167,6 +1172,288 @@
       '<p>Check in is where the page learns you: a few one-tap questions at a time, each saying why it asks. Your answers change what the next editions pick, when they suggest it and how they word it. What the page has taken from you is listed there too, and you can correct any line.</p>' +
       '<p>Add to The Landing, at the top of Check in, is where you make new things yourself: a reminder for the day you pick (on its day it sits at the top of Today), a one-tap check-in of your own, a habit to start now or save for later, or anything else in your own words. Each one shows on the page right away, and the next pass files it where it belongs.</p>' +
       '<p>Only you can open this page.</p></div></section>');
+  }
+
+  /* ---------- Social: one person a day ----------
+     Josh asked on December 23, 2026 for "a daily social tab added with checkoffs similar to the one thing". So the tab
+     has one person for today, in a card that works like the one thing: why now, the first two minutes, words to start
+     from, I did it, Not today. Under it are two more to tick if it's easy, tasks that are about someone, the week in
+     dots, and everyone on the list. Skipping costs nothing: no misses are counted, and someone set down for the day stays
+     away for three days. Nothing here sends anything: Josh changes the words and does the sending.
+
+     The list is meta/social, sealed like the rest of the notes. No name is ever written in this file.
+       circles [{ id, name, day }]        day (0 is Sunday): Josh sees them that day anyway, so they come first then
+       people { <id>: { name, first, circle, order, how text|email|call|person, every (days), about, words [...] to write,
+         asks [...] to ask aloud, birthday 'MM-DD', last (when they were last in touch), rest (left alone until), off,
+         note and noteOn (what to remember, and since when), on (when the line last changed) } }
+       after [...]                        small good things for afterwards
+       plan { date, id, why, firstStep, script, after, steps [{ id, text }] }   today's person in Claude's own words, when
+         the morning run wrote one; without it the page picks and words the card by itself
+     The phone may not write that document, so every tap goes into the day's check-in, checkins/<date>, as plain fields:
+       so_<id> done|later   sop who the day settled on   sos_<id> steps ticked   son_<id> what to remember
+       soe_<id> how often   soh_<id> how   sor_<id> rest until   sox_<id> off the list   soa_<id> someone Josh added
+     soPeople() lays those over the list. The phone keeps two weeks of check-ins, so the page inside Claude moves finished
+     days into the list by itself (soFold). Doing that twice changes nothing. */
+  const SO_EVERY = [[7, 'Every week', 'in about a week'], [14, 'Every two weeks', 'in about two weeks'], [30, 'Every month', 'in about a month'],
+    [60, 'Every two months', 'in about two months'], [90, 'Each season', 'next season']];
+  const SO_HOW = [['text', 'Text'], ['email', 'Email'], ['call', 'Call'], ['person', 'In person']];
+  const SO_CIRCLES = [{ id: 'family', name: 'Family' }, { id: 'friends', name: 'Friends' }, { id: 'others', name: 'Everyone else' }];
+  const SO_FIELD = { e: 'every', h: 'how', r: 'rest', x: 'off' };
+  const SO_DUE = 0.75;   // how far along their own rhythm someone is before they come up (1 is right on time)
+  const SO_BACK = 3;     // days someone stays away after Not today
+  /* The first two minutes, and words for someone who has none of their own on the list. {f} is the first name. */
+  const SO_START = { text: 'Open your messages and find {f}. Two lines is plenty.', email: 'Start an email to {f}. Three lines is plenty.',
+    call: 'Find {f} in your contacts and tap call. A voicemail counts.', person: 'When you see {f}, ask one real question and wait for the answer.' };
+  const SO_WRITE = ['Hi {f}! You crossed my mind today. How are you doing?', 'Hey {f}! What has been good this week?', 'Hi {f}! It has been a while. I would love to hear what is new with you.'];
+  const SO_ASK = ['What has been the best part of your week?', 'What are you looking forward to?', 'What is keeping you busy these days?'];
+  const fMD = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  const soFirst = p => String(p.first || String(p.name || '').split(' ')[0]);
+  /* Side by side with others someone goes by the first name, or the whole one when somebody else has the same. */
+  const soShort = (p, P) => (Object.keys(P).some(id => id !== p.id && soFirst(P[id]) === soFirst(p)) ? String(p.name) : soFirst(p));
+  const soFill = (s, p) => String(s).replace(/\{f\}/g, () => soFirst(p));
+  const soCircles = () => { const c = S.social && Array.isArray(S.social.circles) ? S.social.circles.filter(x => x && x.id && x.name) : []; return c.length ? c : SO_CIRCLES; };
+  const soCircleOf = p => { const c = soCircles(); return c.find(x => x.id === p.circle) || c[c.length - 1]; };
+  const soSort = (a, b) => (Number(a.order) || 999) - (Number(b.order) || 999) || String(a.name).localeCompare(String(b.name));
+  const soSaid = id => String(checkin()['so_' + id] || '');
+  const soRhythm = p => { const r = SO_EVERY.find(x => x[0] === Number(p.every)); return r ? r[1].toLowerCase() : 'every ' + (Number(p.every) || 30) + ' days'; };
+
+  /* Everyone on the list, with every tap since laid on top, oldest first. With a date: only what was tapped before it. */
+  function soPeople(before) {
+    const src = (S.social && S.social.people) || {}, days = Object.assign({}, S.soDays, S.checkins), P = {};
+    Object.keys(src).forEach(id => { if (src[id] && src[id].name) P[id] = Object.assign({}, src[id], { id: id }); });
+    const each = fn => Object.keys(days).sort().forEach(d => {
+      if (before && d >= before) return;
+      Object.keys(days[d]).forEach(k => { const m = /^so([a-z]?)_(.+)$/.exec(k); if (m) fn(d, m[1], m[2], days[d][k]); });
+    });
+    each((d, f, id, v) => {
+      if (f !== 'a' || P[id]) return;
+      try { const a = JSON.parse(v); if (a && a.n) P[id] = { id: id, name: String(a.n), circle: a.c, every: a.e, how: a.h, on: d }; } catch (e) { /* added, then taken back */ }
+    });
+    each((d, f, id, v) => {
+      const p = P[id]; if (!p) return;
+      if (!f) { if (v === 'later') p.passed = d; else if (v === 'done' && !(p.last >= d)) p.last = d; }
+      else if (f === 'n') { if (!(p.noteOn > d)) { p.note = v; p.noteOn = d; } }
+      else if (SO_FIELD[f] && !(p.on > d)) { p[SO_FIELD[f]] = v; p.on = d; }
+    });
+    return P;
+  }
+  /* Days until their birthday, from three days ago (-3) to two weeks ahead (14); null outside that. */
+  function soBday(p, t) {
+    if (!/^\d{2}-\d{2}$/.test(String(p.birthday || ''))) return null;
+    for (let n = -3; n <= 14; n++) {
+      const d = addDays(t, n).slice(5);
+      if (d === p.birthday || (p.birthday === '02-29' && d === '02-28' && addDays(t, n + 1).slice(5) === '03-01')) return n;
+    }
+    return null;
+  }
+  /* Where someone stands on a day: how long it has been (null when nobody knows), whether it is their birthday or it went
+     by in the last three days without a word, whether they will be seen that day anyway, and how soon they should come up. */
+  function soStand(p, t) {
+    const since = validYMD(p.last) ? Math.max(0, dayDiff(t, p.last)) : null, b = soBday(p, t);
+    const bday = b != null && b <= 0 && (since == null || since > -b) ? -b : null;
+    const met = soCircleOf(p).day === asDate(t).getUTCDay();
+    const far = since == null ? 1 : Math.min(2, since / Math.max(1, Number(p.every) || 30));
+    return { p: p, since: since, bday: bday, met: met, score: bday != null ? 100 - bday : far + (met && far >= 0.5 ? 1 : 0) };
+  }
+  /* Today's person and the next few in line. The order comes from what was tapped up to yesterday, so nothing moves while
+     things are being ticked, and the first tap of the day settles who today's person is (sop), whatever a later edition brings. */
+  function soToday() {
+    const t = todayYMD(), was = soPeople(t), all = soPeople(), plan = S.social && S.social.plan;
+    const here = id => !!all[id] && !all[id].off && !(all[id].rest > t);
+    const order = Object.keys(was).filter(id => here(id)).map(id => soStand(was[id], t))
+      .filter(x => x.bday === 0 || !validYMD(x.p.passed) || dayDiff(t, x.p.passed) >= SO_BACK)
+      .sort((a, b) => b.score - a.score || soSort(a.p, b.p));
+    const planned = plan && plan.date === t ? order.find(x => x.p.id === plan.id) : null;
+    const due = (planned ? [planned] : []).concat(order.filter(x => x !== planned && x.score >= SO_DUE));
+    const kept = String(checkin().sop || '');
+    const x = here(kept) ? order.find(y => y.p.id === kept) || soStand(was[kept] || all[kept], t) : due[0] || null;
+    const round = due.slice(0, 6).filter(y => y === x || !soSaid(y.p.id));
+    return { t: t, all: all, here: here, x: x, p: x ? all[x.p.id] : null, plan: planned && x === planned ? plan : null, round: round, at: round.indexOf(x),
+      more: due.filter(y => y !== x && soSaid(y.p.id) !== 'later').slice(0, 2) };
+  }
+  /* The small 1 on the tab: today's person, until someone has been reached or it was Not today. */
+  function soWaits() {
+    if (!S.gotSocial || !S.gotSoDays) return false;
+    const T = soToday();
+    return !!T.x && soSaid(T.x.p.id) !== 'later' && !Object.keys(T.all).some(id => T.all[id].last === T.t);
+  }
+  const soSpan = n => (n < 14 ? n + ' day' + (n === 1 ? '' : 's') : n < 60 ? 'about ' + Math.round(n / 7) + ' weeks' : 'about ' + Math.round(n / 30) + ' months');
+  function soWhy(x) {
+    const f = soFirst(x.p);
+    if (x.bday === 0) return 'It’s ' + f + '’s birthday today.';
+    if (x.bday) return f + '’s birthday was ' + (x.bday === 1 ? 'yesterday' : fWeekday.format(asDate(addDays(todayYMD(), -x.bday)))) + '. A late one still counts.';
+    if (x.met) return 'You’ll likely see ' + f + ' today anyway.';
+    return x.since == null ? '' : 'It’s been ' + soSpan(x.since) + '.';
+  }
+  const soHow = (x, p) => (x.met ? 'person' : SO_HOW.some(h => h[0] === p.how) ? p.how : 'text');
+  const soAloud = how => how === 'call' || how === 'person';
+  /* Words to start from: Claude's for today first, or the birthday's, then the person's own, else the page's few. */
+  function soWords(T) {
+    const x = T.x, p = T.p, aloud = soAloud(soHow(x, p)), own = (aloud ? p.asks : p.words), f = soFirst(p);
+    const first = T.plan && T.plan.script ? [T.plan.script] : x.bday === 0 ? ['Happy birthday, ' + f + '! I hope today is a good one.'] : x.bday ? ['A late happy birthday, ' + f + '! I hope it was a good day.'] : [];
+    return first.concat(Array.isArray(own) && own.length ? own : aloud ? SO_ASK : SO_WRITE).map(s => soFill(s, p));
+  }
+  function soWord(T) {
+    const list = soWords(T), fresh = (T.plan && T.plan.script) || T.x.bday != null ? 0 : Math.floor(dayDiff(T.t, '2026-01-05') / 7);
+    return list[(fresh + (S.soWord.id === T.p.id ? S.soWord.n : 0)) % list.length];
+  }
+
+  const soTick = (p, t) => { const on = p.last === t; return '<button class="tick" type="button" data-act="sotick" data-id="' + esc(p.id) + '" aria-pressed="' + on + '" aria-label="' + esc((on ? 'In touch today: ' : 'Mark in touch today: ') + p.name) + '"></button>'; };
+  function soNoteBox(p, pre) {
+    const id = esc(p.id), key = pre + p.id;
+    if (p.note && S.soNote !== key) return '<p class="meta">To remember: ' + esc(p.note) + ' <button class="link inline" type="button" data-act="sonoteopen" data-id="' + esc(key) + '">Change</button></p>';
+    return '<div><label class="meta" for="' + esc(key) + '">Anything to remember for next time?</label><div class="linkbox"><input id="' + esc(key) + '" type="text" maxlength="300" autocomplete="off" value="' + esc(p.note || '') + '" placeholder="The new puppy">' +
+      '<button class="btn small" type="button" data-act="sonote" data-id="' + id + '">Save</button></div></div>';
+  }
+  function soSteps(p, plan) {
+    const st = (plan && Array.isArray(plan.steps) ? plan.steps : []).filter(s => s && s.id && s.text).slice(0, 6); if (!st.length) return '';
+    const tk = String(checkin()['sos_' + p.id] || '').split(','), n = st.filter(s => tk.indexOf(String(s.id)) >= 0).length;
+    return '<div><div class="steps-h">Step by step · ' + n + ' of ' + st.length + '</div><ul class="steps">' + st.map(s => {
+      const on = tk.indexOf(String(s.id)) >= 0;
+      return '<li class="' + (on ? 'on' : '') + '"><button class="tick" type="button" data-act="sostep" data-id="' + esc(p.id) + '" data-val="' + esc(s.id) + '" aria-pressed="' + on + '" aria-label="' + esc((on ? 'Done: ' : 'Mark done: ') + s.text) + '"></button><span>' + esc(s.text) + '</span></li>';
+    }).join('') + '</ul></div>';
+  }
+  /* Today's person. The class "one" gives it the one thing's shape; its colour is the tab's own. */
+  function soCard(T) {
+    const card = (kind, icon, hue, eyebrow, title) => '<section class="one so' + kind + '" aria-label="Today’s person"><div class="eyebrow">' + tile(icon, hue) + eyebrow + '</div><h2>' + esc(title) + '</h2>';
+    if (!T.x) return card(' set', 'people', 'teal', 'Today', 'Nobody is waiting on you') + '<p class="why">You’ve been in touch with everyone lately. If someone comes to mind, their box is below.</p></section>';
+    const x = T.x, p = T.p, id = esc(p.id), f = esc(soFirst(p)), plan = T.plan, how = soHow(x, p), aloud = soAloud(how);
+    const L = openLoops().find(l => l.person === p.id);
+    const swap = T.round.some(y => y !== x) ? '<button class="link" type="button" data-act="soswap">' + (T.at > 0 && T.at === T.round.length - 1 ? 'Back to the first one' : 'Show me someone else') + '</button>' : '';
+    if (p.last === T.t) {
+      const next = (SO_EVERY.find(r => r[0] === Number(p.every)) || [])[2] || 'in about ' + (Number(p.every) || 30) + ' days';
+      return card(' landed', 'check', 'green', 'In touch today', p.name) + '<p class="why">That counts. ' + f + ' comes back around ' + next + '.</p>' +
+        (L ? '<div class="soft">Also on your list: ' + esc(L.title) + '<div class="row"><button class="btn small" type="button" data-act="done" data-id="' + esc(L.id) + '">That’s done too</button></div></div>' : '') +
+        soNoteBox(p, 'soK-') + (soSaid(p.id) === 'done' ? '<div class="row"><button class="link" type="button" data-act="soundo" data-id="' + id + '">Undo</button></div>' : '') + '</section>';
+    }
+    if (soSaid(p.id) === 'later') {
+      return card(' set', 'pause', 'slate', 'Set down for today', p.name) + '<p class="why">Fine. ' + f + ' comes back around in a few days.</p>' +
+        '<div class="row"><button class="link" type="button" data-act="soundo" data-id="' + id + '">Pick it back up</button>' + swap + '</div></section>';
+    }
+    const other = Object.keys(T.all).filter(k => T.all[k].last === T.t).map(k => soShort(T.all[k], T.all))[0];
+    const why = plan && plan.why ? String(plan.why) : [soWhy(x), p.about].filter(Boolean).join(' ');
+    const after = (plan && plan.after) || (S.social && Array.isArray(S.social.after) && S.social.after.length ? S.social.after[Math.abs(dayDiff(T.t, '2026-01-05')) % S.social.after.length] : '');
+    const share = !!(window.LandingApp && navigator.share);
+    return card('', 'people', 'teal', T.at > 0 ? 'Someone else · ' + (T.at + 1) + ' of ' + T.round.length : 'Today’s person', p.name) +
+      (why ? '<p class="why">' + esc(why) + '</p>' : '') + (p.note ? soNoteBox(p, 'soK-') : '') +
+      (L ? '<p class="soft">Already on your list: ' + esc(L.title) + '. One message can cover both.</p>' : '') +
+      '<div class="first"><span class="lab">First two minutes</span><p>' + esc(plan && plan.firstStep ? plan.firstStep : soFill(SO_START[how], p)) + '</p></div>' +
+      soSteps(p, plan) +
+      '<div class="so-say"><span class="lab">' + (aloud ? 'Something to ask' : 'Words to start from') + '</span><p>' + esc(soWord(T)) + '</p>' +
+      (aloud ? '' : '<p class="meta">Change anything. You send it yourself.</p>') + '<div class="row">' +
+      (aloud ? '' : share ? '<button class="btn small" type="button" data-act="soshare">Start a message</button><button class="link" type="button" data-act="socopy">Copy</button>' : '<button class="btn small" type="button" data-act="socopy">Copy the words</button>') +
+      (soWords(T).length > 1 ? '<button class="link" type="button" data-act="sowords">Other words</button>' : '') + '</div></div>' +
+      (other ? '<p class="soft">You’ve already been in touch with ' + esc(other) + ' today, so this one is extra.</p>' : checkin().energy === 'low' ? '<p class="soft">Low-energy day. One line counts.</p>' : '') +
+      '<div class="row"><button class="btn small primary" type="button" data-act="sodid" data-id="' + id + '">I did it</button><button class="btn small" type="button" data-act="solater" data-id="' + id + '">Not today</button>' + swap + '</div>' + (after ? '<p class="meta">Then: ' + esc(after) + '</p>' : '') +
+      '<p class="meta">' + esc([SO_HOW.find(h => h[0] === how)[1], soCircleOf(p).name, soRhythm(p)].join(' · ')) + '</p></section>';
+  }
+  function soMore(T) {
+    if (!T.more.length) return '';
+    return '<section class="sec" aria-labelledby="soM"><h2 class="h" id="soM">Also, if it’s easy</h2><ul class="tlist">' + T.more.map(x => {
+      const p = T.all[x.p.id], line = p.last === T.t ? 'In touch today.' : soWhy(x) || p.about;
+      return '<li class="trow' + (p.last === T.t ? ' on' : '') + '">' + soTick(p, T.t) + '<div class="tmain"><button class="ttitle so-go" type="button" data-act="sopick" data-id="' + esc(p.id) + '" aria-label="' + esc('Show the words for ' + p.name) + '">' + esc(p.name) + '</button>' + (line ? '<div class="tnote">' + esc(line) + '</div>' : '') + '</div></li>';
+    }).join('') + '</ul></section>';
+  }
+  /* Tasks that are about someone: a loop the run gave a person. The same rows as in Loops, so one tap finishes both. */
+  function soLoops() {
+    const list = openLoops().filter(L => L.person && !isSnoozed(L)).sort(byDue);
+    return list.length ? '<section class="sec" aria-labelledby="soL"><h2 class="h" id="soL">Already on your list · ' + list.length + '</h2><p class="meta">Tasks from Loops that are about someone. One tap finishes them in both places.</p><div class="group">' + list.map(loopRow).join('') + '</div></section>' : '';
+  }
+  /* This week in seven dots. A day without one is only a gap, and nothing counts them. */
+  function soWeek(T) {
+    const mon = mondayOf(T.t), days = Object.assign({}, S.soDays, S.checkins), ids = Object.keys(T.all).filter(id => !T.all[id].off || T.all[id].last >= mon);
+    const seen = [];
+    const dots = [0, 1, 2, 3, 4, 5, 6].map(n => {
+      const d = addDays(mon, n), met = ids.filter(id => T.all[id].last === d || (days[d] || {})['so_' + id] === 'done'), who = met.map(id => soShort(T.all[id], T.all));
+      met.forEach(id => { if (seen.indexOf(id) < 0) seen.push(id); });
+      return '<span class="so-d' + (d === T.t ? ' tod' : '') + '" role="img" aria-label="' + esc(fWeekday.format(asDate(d)) + ': ' + (who.join(', ') || (d > T.t ? 'still to come' : 'nobody marked'))) + '"><b>' + fDow.format(asDate(d)).slice(0, 1) + '</b><i class="' + (who.length ? 'on' : d > T.t ? 'na' : '') + '"></i></span>';
+    }).join('');
+    const names = seen.map(id => soShort(T.all[id], T.all));
+    const and = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+    const soon = ids.map(id => ({ p: T.all[id], n: soBday(T.all[id], T.t) })).filter(b => T.here(b.p.id) && b.n > 0).sort((a, b) => a.n - b.n);
+    return '<section class="sec" aria-labelledby="soW"><h2 class="h" id="soW">This week' + (names.length ? ' · ' + names.length : '') + '</h2><div class="so-week">' + dots + '</div>' +
+      '<p>' + (names.length ? 'You’ve been in touch with ' + esc(and) + '.' : 'Nobody marked yet this week. One is plenty.') + '</p>' +
+      soon.slice(0, 3).map(b => '<p class="meta">' + esc(soShort(b.p, T.all)) + '’s birthday is ' + (b.n === 1 ? 'tomorrow' : 'on ' + esc(fLong.format(asDate(addDays(T.t, b.n))))) + '.</p>').join('') + '</section>';
+  }
+  function soRow(p, t) {
+    const open = S.soWho === p.id, n = validYMD(p.last) ? dayDiff(t, p.last) : null;
+    const last = n == null ? 'Not marked yet' : n <= 0 ? 'In touch today' : n === 1 ? 'Yesterday' : n < 7 ? fWeekday.format(asDate(p.last)) : fMD.format(asDate(p.last));
+    const seg = (label, list, act, cur) => '<div class="seg"><span class="meta">' + label + '</span><div class="chips">' + list.map(o =>
+      '<button class="chip" type="button" data-act="' + act + '" data-id="' + esc(p.id) + '" data-val="' + o[0] + '" aria-pressed="' + (String(cur) === String(o[0])) + '">' + o[1] + '</button>').join('') + '</div></div>';
+    return '<div class="so-p">' + soTick(p, t) + '<button class="so-n" type="button" data-act="soperson" data-id="' + esc(p.id) + '" aria-expanded="' + open + '"><b>' + esc(p.name) + '</b><span class="meta">' + esc(last + ' · ' + soRhythm(p)) + '</span></button></div>' +
+      (open ? '<div class="so-b">' + (p.about ? '<p>' + esc(p.about) + '</p>' : '') + '<div class="row"><button class="btn small" type="button" data-act="sopick" data-id="' + esc(p.id) + '">Reach out today</button></div>' + soNoteBox(p, 'soP-') +
+        seg('How often?', SO_EVERY, 'soevery', p.every) + seg('How?', SO_HOW, 'sohow', p.how) +
+        '<div class="row"><button class="link" type="button" data-act="sorest" data-id="' + esc(p.id) + '">Rest for a month</button><button class="link" type="button" data-act="sooff" data-id="' + esc(p.id) + '">Take off the list</button></div></div>' : '');
+  }
+  /* Everyone, folded by circle, so the list is there to look something up and never a wall of names. */
+  function soList(T) {
+    const people = Object.keys(T.all).map(id => T.all[id]).sort(soSort), here = people.filter(p => T.here(p.id)), away = people.filter(p => !T.here(p.id));
+    const fold = (id, name, list, rows) => {
+      if (!list.length) return ''; const open = !!S.soOpen[id];
+      return '<div class="so-c"><button class="so-h" type="button" data-act="soopen" data-id="' + esc(id) + '" aria-expanded="' + open + '"><b>' + esc(name) + '</b><span class="hn">' + list.length + '</span><span class="meta">' + esc(list.map(p => soShort(p, T.all)).join(', ')) + '</span></button>' + (open ? rows(list) : '') + '</div>';
+    };
+    return '<section class="sec" aria-labelledby="soP"><h2 class="h" id="soP">Your people' + (here.length ? ' · ' + here.length : '') + '</h2><div>' +
+      soCircles().map(c => fold(c.id, c.name, here.filter(p => soCircleOf(p) === c), list => list.map(p => soRow(p, T.t)).join(''))).join('') +
+      fold('away', 'Set aside', away, list => list.map(p => '<div class="mrow"><span><span class="mt">' + esc(p.name) + '</span> <span class="meta">' + (p.off ? 'Off the list' : 'Resting until ' + esc(fMD.format(asDate(p.rest)))) + '</span></span><button class="link" type="button" data-act="soback" data-id="' + esc(p.id) + '">Bring back</button></div>').join('')) + '</div>' +
+      (S.soAdd ? soForm() : '<div class="row"><button class="btn small" type="button" data-act="soaddopen">Add someone</button></div>') +
+      (here.length ? '<p class="meta">The page picks by itself: birthdays first, then whoever it has been longest with, for how often you like to be in touch.</p>' : '') + '</section>';
+  }
+  function soForm() {
+    const A = S.soAdd, seg = (label, k, list, cur) => '<div class="seg"><span class="meta">' + label + '</span><div class="chips">' + list.map(o => chip('soaddset', k + ':' + o[0], o[1], String(cur) === String(o[0]))).join('') + '</div></div>';
+    return '<div class="card addf"><div><label for="soName">Who?</label><div class="linkbox"><input id="soName" type="text" maxlength="60" autocomplete="off" placeholder="A first name is enough"><button class="btn small primary" type="button" data-act="soadd">Add</button></div></div>' +
+      seg('Where do they belong?', 'c', soCircles().map(c => [c.id, c.name]), A.c) + seg('How often?', 'e', SO_EVERY, A.e) + seg('How?', 'h', SO_HOW, A.h) +
+      '<div class="row"><button class="link" type="button" data-act="soaddopen">Never mind</button></div></div>';
+  }
+  function renderSocial() {
+    const el = $('view-social'), note = stateNotice();
+    if (!S.gotSocial || !S.gotSoDays) { paint(el, note || '<p class="skeleton">Reaching your notes…</p>'); return; }
+    const T = soToday();
+    if (!Object.keys(T.all).length) {
+      paint(el, note + '<section class="sec" aria-labelledby="soP"><h2 class="h" id="soP">Your people</h2><p>' + (window.LandingApp ? 'Your list hasn’t reached this phone yet. It comes with an edition, ' + nextPassText() + '.' : 'Nobody is on the list yet.') + ' You can start it with one name.</p>' +
+        (S.soAdd ? soForm() : '<div class="row"><button class="btn small" type="button" data-act="soaddopen">Add someone</button></div>') + '</section>');
+      return;
+    }
+    paint(el, note + soCard(T) + soMore(T) + soLoops() + soWeek(T) + soList(T));
+  }
+
+  /* Every tap here is a field in today's check-in, and it also settles who today's person is. */
+  function soTap(patch) {
+    if (!S.db) return;
+    const t = todayYMD(), T = soToday();
+    if (!S.checkins[t] && S.soDays[t]) S.checkins[t] = S.soDays[t];
+    setCheckin(Object.assign(T.x ? { sop: T.x.p.id } : {}, patch));
+  }
+  function soMark(id, v) {
+    const was = soSaid(id); if (!soPeople()[id] || !S.db) return;
+    soTap({ ['so_' + id]: v });
+    toast(v === 'later' ? 'Set down for today.' : /count/i.test(String((S.asks['a-wins'] || {}).answer || '')) ? 'Done. That makes ' + soCount() + ' this week.' : 'Done. That counts.', () => soTap({ ['so_' + id]: was }));
+  }
+  function soCount() {
+    const mon = mondayOf(todayYMD()), P = soPeople(), n = Object.keys(P).filter(id => P[id].last >= mon).length;
+    return n + (n === 1 ? ' person' : ' people');
+  }
+  function soCopy(text) {
+    const no = () => toast('Couldn’t copy from here. Press and hold the words instead.');
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { no(); return; }
+    navigator.clipboard.writeText(text).then(() => toast('Copied. Change what you like, then send it yourself.')).catch(no);
+  }
+  /* Inside Claude only: finished days go into the list, so it still knows once a day's check-in is gone from the phone. A
+     day is finished the day after next, when the last of the phone's taps are in. Only what differs is written, each
+     person by themselves, so the morning run's own changes to the list stay. */
+  let soTimer = 0, soSaved = '';
+  function soFoldSoon() { if (window.LandingApp) return; clearTimeout(soTimer); soTimer = setTimeout(soFold, 1500); }
+  function soFold() {
+    if (window.LandingApp || !S.db || !S.gotSocial || !S.gotSoDays) return;
+    const had = (S.social && S.social.people) || {}, now = soPeople(addDays(todayYMD(), -1)), people = {};
+    Object.keys(now).forEach(id => {
+      const p = now[id], was = had[id] || {}, ch = {};
+      (had[id] ? [] : ['name', 'circle']).concat(['every', 'how', 'last', 'rest', 'off', 'note', 'noteOn', 'on']).forEach(k => { if (p[k] !== undefined && p[k] !== was[k]) ch[k] = p[k]; });
+      if (Object.keys(ch).length) people[id] = ch;
+    });
+    const sig = JSON.stringify(people); if (sig === '{}' || sig === soSaved) return;
+    soSaved = sig;
+    const ref = S.db.doc('meta/social'), doc = { people: people, updatedAt: new Date().toISOString(), by: 'page' };
+    wq('meta/social', async () => { if (S.social || (await ref.get()).exists) await ref.update(doc); else await ref.set(doc); }).catch(() => { soSaved = ''; });
   }
 
   /* ---------- Check in: where the page learns him, one tap at a time ---------- */
@@ -2279,6 +2566,47 @@
       S.loops[id] = Object.assign({ id: id }, doc); t.value = ''; schedule();
       wq('loops/' + id, () => S.db.doc('loops/' + id).set(doc)).then(() => toast('Added. The next edition gives it a first step.')).catch(e => { delete S.loops[id]; schedule(); saveFail(e); });
     },
+    /* ----- Social ----- */
+    sodid(id) { soMark(id, 'done'); },
+    solater(id) { soMark(id, 'later'); },
+    soundo(id) { soTap({ ['so_' + id]: '' }); },
+    sotick(id) { if (soSaid(id) === 'done') soTap({ ['so_' + id]: '' }); else soMark(id, 'done'); },
+    soswap() { const T = soToday(), n = T.round[(T.at + 1) % T.round.length]; if (n && n !== T.x) soTap({ sop: n.p.id }); },
+    sopick(id) { if (!soPeople()[id]) return; soTap({ sop: id }); window.scrollTo(0, 0); },
+    sowords() { const T = soToday(); if (!T.x) return; S.soWord = { id: T.p.id, n: (S.soWord.id === T.p.id ? S.soWord.n : 0) + 1 }; schedule(); },
+    socopy() { const T = soToday(); if (!T.x) return; soCopy(soWord(T)); soTap({}); },
+    /* The phone's own share list, with these words in it. Josh picks the app and the person, changes the words, and sends. */
+    soshare() {
+      const T = soToday(); if (!T.x) return; const text = soWord(T);
+      navigator.share({ text: text }).catch(e => { if (!e || e.name !== 'AbortError') soCopy(text); }); soTap({});
+    },
+    sostep(id, b) {
+      const sid = (b && b.dataset.val) || ''; if (!sid) return; const was = String(checkin()['sos_' + id] || '').split(',').filter(Boolean);
+      soTap({ ['sos_' + id]: (was.indexOf(sid) >= 0 ? was.filter(x => x !== sid) : was.concat(sid)).join(',') });
+    },
+    sonoteopen(key) { S.soNote = key; schedule(); focusField(key); },
+    sonote(id, btn) {
+      const p = soPeople()[id]; if (!p) return; const v = fieldText(btn).slice(0, 300);
+      if (!v && !p.note) { toast('Write it first.'); return; }
+      const box = btn.closest('.linkbox').querySelector('input'); box.value = ''; S.soNote = '';
+      soTap({ ['son_' + id]: v }); toast(v ? 'Kept. You’ll see it next time.' : 'Cleared.');
+    },
+    soopen(id) { S.soOpen[id] = !S.soOpen[id]; schedule(); },
+    soperson(id) { S.soWho = S.soWho === id ? '' : id; S.soNote = ''; schedule(); },
+    soevery(id, b) { const n = Number(b && b.dataset.val); if (SO_EVERY.some(x => x[0] === n)) soTap({ ['soe_' + id]: n }); },
+    sohow(id, b) { const v = (b && b.dataset.val) || ''; if (SO_HOW.some(x => x[0] === v)) soTap({ ['soh_' + id]: v }); },
+    sorest(id) { soTap({ ['sor_' + id]: addDays(todayYMD(), 30) }); S.soOpen.away = true; toast('Resting for a month.', () => soTap({ ['sor_' + id]: '' })); },
+    sooff(id) { soTap({ ['sox_' + id]: 'yes' }); S.soOpen.away = true; toast('Off the list. Nothing about them is lost.', () => soTap({ ['sox_' + id]: '' })); },
+    soback(id) { soTap({ ['sor_' + id]: '', ['sox_' + id]: '' }); toast('Back on the list.'); },
+    soaddopen() { S.soAdd = S.soAdd ? null : { c: soCircles()[0].id, e: 30, h: 'text' }; schedule(); if (S.soAdd) focusField('soName'); },
+    soaddset(v) { const m = /^([ceh]):(.+)$/.exec(v); if (!m || !S.soAdd) return; S.soAdd[m[1]] = m[1] === 'e' ? Number(m[2]) : m[2]; schedule(); },
+    soadd(x, btn) {
+      const name = fieldText(btn).replace(/\s+/g, ' ').slice(0, 60), A = S.soAdd; if (!A || !S.db) return;
+      if (!name) { toast('Write a name first.'); focusField('soName'); return; }
+      const id = (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'person') + '-' + Math.random().toString(36).slice(2, 6);
+      btn.closest('.linkbox').querySelector('input').value = ''; S.soAdd = null; S.soOpen[A.c] = true;
+      soTap({ ['soa_' + id]: JSON.stringify({ n: name, c: A.c, e: A.e, h: A.h }) }); toast(name + ' is on your list.', () => soTap({ ['soa_' + id]: '' }));
+    },
     help(id) { startHelp(id); },
     hidehelp(id) { delete S.help[id]; schedule(); },
     copyhelp(id) { const h = S.help[id]; if (h && navigator.clipboard) navigator.clipboard.writeText(h.text).then(() => toast('Copied.')).catch(() => toast('Couldn\'t copy from here.')); },
@@ -2594,6 +2922,11 @@
     db.doc('meta/config').onSnapshot(s => { S.config = (s.exists && s.data()) || {}; schedule(); }, () => {});
     db.doc('meta/next').onSnapshot(s => { S.next = s.exists ? s.data() : null; schedule(); }, () => {});
     db.doc('meta/prefs').onSnapshot(s => { S.prefs = (s.exists && s.data()) || {}; schedule(); }, () => {});
+    /* Social: the list, and two months of check-ins, which hold every tap made there. Only an answer from the notes themselves
+       counts as arrived, never an older copy kept by the browser, because the page writes back what it works out from them. */
+    const sure = s => !(s.metadata && s.metadata.fromCache);
+    db.doc('meta/social').onSnapshot(s => { S.social = (s.exists && s.data()) || null; if (sure(s)) S.gotSocial = true; schedule(); soFoldSoon(); }, () => {});
+    db.collection('checkins').orderBy('date', 'desc').limit(60).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { if (validYMD(x.date)) m[x.date] = x; }); S.soDays = m; if (sure(snap)) S.gotSoDays = true; schedule(); soFoldSoon(); }, () => {});
     db.doc('meta/notes').onSnapshot(s => { S.notes = (s.exists && s.data()) || {}; schedule(); }, () => {});
     if (!window.LandingApp) db.doc('meta/app').onSnapshot(s => { S.appInfo = s.exists ? s.data() : null; schedule(); }, () => {});
     if (!window.LandingApp) carrier(db).catch(() => {});
