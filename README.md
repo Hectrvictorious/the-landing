@@ -99,8 +99,11 @@ when GitHub doesn't answer, refuses, or takes them without ever publishing them.
 
 - `site/` — the app. `index.html` and `page.js` are the page (built, see below). `app.js` is the device database,
   the sealing, reading editions from the `editions` branch, and the relay. `sw.js`, `manifest.json` and the icons make it installable and let it open offline.
-  `health.html`, `health.js` and `ring.js` are the Health page (see below); they are written by hand, not built.
-- `tools/build_app.py` — rebuilds `site/index.html` and `site/page.js` from the page's source and stamps a new build.
+  `health.html`, `health.js` and `ring.js` are the Health page (see below); they are written by hand, not built, except
+  that `health.html` takes its look from the page (see The look).
+- `tools/build_app.py` — rebuilds `site/index.html` and `site/page.js` from the page's source, gives Health the page's
+  look and stamps a new build. After a change made by hand in `site/`, `tools/build_app.py --stamp` does just the last
+  two.
 - `tools/landing_sync.py` — the agent's side: `ask`, `unpack` and `pack` trade sealed pictures with the page (above),
   `collect` brings the phone's taps in, `publish` sends an edition out (to the `editions` branch, or the relay as a
   fallback).
@@ -118,7 +121,8 @@ when GitHub doesn't answer, refuses, or takes them without ever publishing them.
 - `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
   and the real tool, both ways, including what is refused.
 - `tools/look.py` — pictures of the main page with a pretend week (nothing real): every view, light and dark, at a
-  phone's size, and the harbor at the top through a day and a year (see The look).
+  phone's size, and the harbor at the top through a day and a year; and the same for Health, with a pretend ring (see
+  The look).
 
 ## The look
 
@@ -135,9 +139,14 @@ instead of once.
   (early light, midday, sunset, night with stars and the lamp lit) and the season (snow on the spruce in winter;
   leafy trees light green in spring, green in summer, orange in fall). In the app the phone's status bar takes the
   sky's colour. This part changes by itself.
-- Before and after any change to the look, run `python3 tools/look.py <folder> --harbor` and compare the pictures. It
-  fails if a view throws an error, comes out empty, loses a heading or an icon, or if the sun sits behind the name
-  or the date.
+- Health wears the same look since December 23, 2026: the same harbor at the same hour, the same cards, titles, icons
+  and buttons, and the same meaning for each colour. In `health.html` those pieces sit between lines marked
+  `[look: …]` and `[end look]`, and `tools/build_app.py` copies them from the page, so a new look is made once, in the
+  page, and never between the marks. The rest of Health's styles only lay out its numbers.
+- Before and after any change to the look, run `python3 tools/look.py <folder> --harbor` and compare the pictures
+  (`--only page` or `--only health` for one of the two). It fails if a view throws an error, comes out empty, loses a
+  heading or an icon, if the sun sits behind the name or the date, if Health no longer matches the main page, or if
+  something on Health sticks out of a small screen.
 - The styles and `page.js` are built from the private page in Claude, so a change to the look goes into the private
   page too before the app is next rebuilt from it.
 
@@ -171,15 +180,21 @@ which is why this page lives only here.
 - It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
   15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each
   time it connects (a week on request), checks blood oxygen on demand, and can turn on or change how often the ring
-  logs heart rate by itself.
+  logs heart rate by itself. The day's line joins readings up to three times as far apart as they usually are, so a ring
+  that logs every half hour gets a line too, and a gap still shows as a gap.
+- From the top, Health has the live number with three things to tap (live heart rate, blood oxygen, Find my ring); the
+  day, with the last seven days in a row to tap, what is worth a look, and a tile for each number (resting heart rate,
+  HRV and skin temperature beside their usual); the night; the day's heart rate and steps; the week as a table, where a
+  tap on a day shows it; the ring, with its settings folded away under **Ring settings**; and what goes to Claude. A day
+  with nothing in it has no tiles or charts.
 - Sleep, and the blood oxygen the ring measures by itself, come over the ring's second ("large-data") channel: one
   request (`BC 27 01 00 FF 00 FF` for sleep, `BC 2A …` for blood oxygen), one long answer in several pieces. The
   layouts are Gadgetbridge's, which the open-ring project (https://github.com/gabrielbsandim/open-ring) checked
   on a COLMI Ring 2 against the QRing app. Each night is filed under the day it ended and shown as a timeline of its
-  stages (deep, light, REM, awake) with each one's total, a sleep score and how far the bedtimes of the last seven
-  nights spread. The first time a ring says it doesn't check blood oxygen
-  by itself (`2C 01`), the page turns that on (`2C 02 01`), as the maker's app offers to; The ring can turn it off,
-  and the page remembers the choice.
+  stages (deep, light, REM, awake) with each one's total, a sleep score with a bar for each of its parts, and how far
+  the bedtimes of the last seven nights spread. The first time a ring says it doesn't check blood oxygen
+  by itself (`2C 01`), the page turns that on (`2C 02 01`), as the maker's app offers to; Ring settings can turn it
+  off, and the page remembers the choice.
 - The sleep score (0 to 100) is built like Samsung Health's since December 19, 2026, from the five parts Samsung
   names, with The Landing's own counting (Samsung doesn't publish its own, so the weights were fitted to a night that a
   Galaxy Watch scored too): time asleep 40 points (all from 7 h 45 m, none at 4 hours or less), falling asleep 20 (all
@@ -198,20 +213,23 @@ which is why this page lives only here.
   nothing did.
 - HRV, stress and skin temperature: rings that have them measure them by themselves once asked, and the page asks
   the first time it meets one (stress `36 02 01`, HRV `38 02 01`, skin temperature `3A 03 02 01`, after reading each
-  setting with `36 01`, `38 01` and `3A 03 01`); The ring can turn each off, and the page remembers the choice. Stress
-  (`37`, today only) and HRV (`39` and how many days ago) come over the main channel as five pieces: a header, then
+  setting with `36 01`, `38 01` and `3A 03 01`); Ring settings can turn each off, and the page remembers the choice.
+  Stress (`37`, today only) and HRV (`39` and how many days ago) come over the main channel as five pieces: a header, then
   one value per half hour from midnight (12 in the first piece, 13 in each of the other three), 0 meaning none and a
-  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25`): for each day, how
-  many days ago, then two readings an hour, each tenths of a degree above 20 °C. Gadgetbridge lists temperature only
-  for the R05 and R09; the maker lists it for the COLMI Ring 2. A ring that doesn't answer a setting is left alone,
-  and The ring says so. Calories come with the steps.
+  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25`), 50 bytes a day,
+  oldest day first: how many days ago, the minutes between readings (30), then 48 readings from midnight on, each
+  tenths of a degree above 20 °C. (react-native-colmi-ring, https://www.npmjs.com/package/react-native-colmi-ring,
+  MIT licence, confirmed that layout from messages recorded off a ring. Until December 23, 2026 the page took a day for
+  49 bytes, so only the oldest day came in, half an hour late, and skin temperature seemed to stop after its first
+  evening.) Gadgetbridge lists temperature only for the R05 and R09; the maker lists it for the COLMI Ring 2. A ring that
+  doesn't answer a setting is left alone, and Ring settings say so. Calories come with the steps.
 - **Worth a look** compares the day (for the night, the hours before waking) with the middle of the ring's own
   previous 14 days, once it has five: skin 0.5 °C or more warmer overnight, resting heart rate 5 or more beats
   higher, overnight HRV 20% or more lower. Two or more together get a short note that such changes often come a day
   or two before a cold, with a plain line that it isn't a diagnosis. Blood oxygen under 90% in any of the ring's own
   checks before 9 AM gets its own line. Until there are five nights, the page says how far along it is.
-- The ring can have a name of its own on the phone (The ring, Name). The Landing uses it everywhere; Chrome's list of
-  rings still shows the name the ring was made with, which no app can change.
+- The ring can have a name of its own on the phone (Ring settings, Name). The Landing uses it everywhere; Chrome's list
+  of rings still shows the name the ring was made with, which no app can change.
 - Live readings start the way the ring maker's own app (QRing) starts them, heart rate `69 01 00` and blood oxygen
   `69 03 25`, and nothing else is sent until the stop: a ring hears any start, and the "continue" some open-source
   clients send, as a new reading and warms up again. The COLMI Ring 2 warms up for about 15 seconds (heart rate) and

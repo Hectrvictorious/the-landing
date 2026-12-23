@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""See the app's look: the main page with pretend data (nothing real), every view, light and dark, at a phone's size.
+"""See the app's look: the main page and Health with pretend data (nothing real), every view, light and dark, at a
+phone's size.
 
 On December 12, 2026 the page got a fresher look ("things get lost with so much plain text"), and the ask was for the
 look to be refreshed now and then, not once. This is how a change to the look gets checked before it goes live: it
 opens the page as the phone app, fills it with a pretend day (a made-up person's week, nothing from the private page),
 and saves a picture of each view, the whole page and its first screen, in light and dark. It fails if the page throws
 an error, if a view comes out empty, if a section has lost its heading or its icon, or if the harbor's sun sits behind
-the name or the date.
+the name or the date. Health is a page of its own that wears the same look, so this also fails when the two drift apart.
 
 Needs: pip install playwright, and Chrome or Chromium.
 Run:   python3 tools/look.py [folder]          pictures go to the folder (default: /tmp/landing-look)
        python3 tools/look.py [folder] --inside  the same page as it runs inside Claude (no phone app around it)
        python3 tools/look.py [folder] --hour 16 the page at another hour of the owner's day (Eastern)
-       python3 tools/look.py [folder] --harbor  also the picture at the top, through a day and through the year"""
-import argparse, base64, datetime, json, os, pathlib, sys
+       python3 tools/look.py [folder] --harbor  also the picture at the top, through a day and through the year
+       python3 tools/look.py [folder] --only health   just the Health page (or --only page, just the main page)"""
+import argparse, base64, datetime, json, os, pathlib, re, sys
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_health import FAILS, check, chrome, serve  # noqa: E402
+from test_health import FAILS, MOCK, ROOT, check, chrome, serve  # noqa: E402
 
 ET = ZoneInfo('America/New_York')
 VIEWS = ['today', 'checkin', 'life', 'loops', 'horizon']
@@ -201,9 +203,150 @@ def harbor(browser, base, out):
     for width in (320, 360, 412, 768):
         for hour in (7, 13, 18, 22):
             ctx, page, errors = open_view(browser, base, 'today', 'light', hour, width=width, day=datetime.date(year, 9, 30))
-            hit = page.evaluate('''() => { const r = s => document.querySelector(s).getBoundingClientRect(), sun = r(".scene .sun");
-                return [".wordmark", ".mast-date"].filter(s => { const t = r(s); return sun.left < t.right && t.left < sun.right && sun.top < t.bottom && t.top < sun.bottom; }); }''')
-            check(not hit, f'the sun at {hour}:00 stays clear of the name and the date, {width} wide' + ('' if not hit else ': behind ' + ', '.join(hit)))
+            sun_clear(page, f'the name and the date, {width} wide at {hour}:00')
+            ctx.close()
+            ctx, page, errors = open_health(browser, base, 'health-off-night', 'light', hour, width=width)
+            sun_clear(page, f"Health's name and the ring's, {width} wide at {hour}:00")
+            ctx.close()
+
+
+def sun_clear(page, what):
+    hit = page.evaluate('''() => { const r = s => document.querySelector(s).getBoundingClientRect(), sun = r(".scene .sun");
+        return [".wordmark", ".mast-date"].filter(s => { const t = r(s); return sun.left < t.right && t.left < sun.right && sun.top < t.bottom && t.top < sun.bottom; }); }''')
+    check(not hit, 'the sun stays clear of ' + what + ('' if not hit else ': behind ' + ', '.join(hit)))
+
+
+# ---------- Health ----------
+# the ring connected and live; a night off the ring's usual, with the ring out of reach; a phone that has never met a
+# ring; a phone that isn't linked to The Landing
+HEALTH = ['health', 'health-off-night', 'health-first-time', 'health-not-linked']
+
+
+def pretend_ring(when, off=False):
+    """Eleven made-up days from a ring, the way Health keeps them on the phone, up to this moment. With off, last night
+    was off the usual: warmer skin, a higher resting heart rate, a lower HRV."""
+    now_min = when.hour * 60 + when.minute
+    days = {}
+    # each day: minutes asleep, resting heart rate, steps, overnight HRV, bedtime (from midnight), minutes awake, deep, REM
+    for i, (slept, rest, steps, hrv, start, awake, deep, rem) in enumerate([
+            (418, 58, 7300, 42, -65, 9, 90, 94), (402, 58, 6400, 41, -75, 8, 88, 92), (431, 57, 8100, 44, -50, 12, 96, 101), (385, 60, 5200, 38, -20, 22, 81, 84),
+            (455, 56, 9400, 47, -90, 6, 104, 110), (410, 58, 7000, 42, -60, 10, 90, 95), (398, 59, 6100, 40, -40, 15, 86, 90), (440, 57, 8800, 45, -70, 9, 99, 104),
+            (372, 60, 4300, 39, 10, 28, 66, 80), (388, 59, 5600, 41, 25, 31, 62, 77), (426, 57, 5900, 44, -35, 12, 92, 97)]):
+        ago = 10 - i
+        day = (when.date() - datetime.timedelta(days=ago)).isoformat()
+        if off and not ago: rest, hrv = rest + 9, hrv - 15
+        till = now_min if not ago else 1440
+        end = start + slept + awake
+        # the night in five rounds: deep sleep mostly early, REM mostly late, a short wake between rounds
+        light, st = slept - deep - rem, []
+        for d, r in ((.36, .06), (.30, .14), (.18, .22), (.10, .27), (.06, .31)):
+            st += [[2, round(light * .12)], [3, round(deep * d)], [2, round(light * .08)], [4, round(rem * r)], [5, round(awake / 4)]]
+        st = [x for x in st[:-1] if x[1] > 0]
+        wave = lambda k, n: (k * 7 + ago * 3) % n
+        hr = [0 if k % 6 or k * 5 >= till else rest + (wave(k // 6, 5) if start < k * 5 < end else 14 + wave(k // 6, 11) + (38 if 145 <= k < 152 else 0)) for k in range(288)]
+        hours = {7: .10, 8: .13, 9: .06, 10: .04, 12: .24, 13: .10, 15: .05, 17: .16, 18: .09, 20: .03}
+        walked = [round(steps * hours.get(h, 0)) if h * 60 < till else 0 for h in range(24)]
+        half = lambda night, day_: [0 if k * 30 >= till else night(k) if k * 30 < end else day_(k) for k in range(48)]
+        days[day] = {
+            'hr': {'range': 5, 'v': hr}, 'read': int(when.timestamp() * 1000) - 540000 - ago * 86400000,
+            'steps': walked, 'meters': [round(n * .76) for n in walked], 'kcal': [round(n * .042, 1) for n in walked],
+            'sleep': {'start': start, 'end': end, 'st': st},
+            'hrv': half(lambda k: hrv - 3 + wave(k, 7), lambda k: hrv - 12 + wave(k, 6)),
+            'stress': half(lambda k: 18 + wave(k, 6), lambda k: 34 + wave(k, 17)),
+            'temp': [[k, round((34.9 if off and not ago else 34.1) + wave(k, 4) / 10, 1) if k * 30 < end else round(32.6 + wave(k, 9) / 10, 1)] for k in range(48) if k * 30 < till],
+            'o2h': [[h, 94 + wave(h, 2), 97 + wave(h, 3) // 2] for h in range(7)],
+        }
+        if not ago and till > 900: days[day]['spot'] = [[815, 88], [816, 91], [817, 86]]
+    return {'v': 1, 'days': days, 'prefs': {}, 'keep': {}, 'device': {'id': 'mock-ring-1', 'name': 'COLMI Ring 2', 'fw': 'RT00_1.00', 'hw': 'RT00_V1.0', 'ok': 1, 'synced': int(when.timestamp() * 1000) - 540000}}
+
+
+def open_health(browser, base, state='health', scheme='light', hour=10, width=412, height=915, day=None, live=5000):
+    """Health at this hour of today (or of another day), Eastern, with a pretend ring and a pretend week. live is how
+    long to watch the live number, so its line has something to draw."""
+    when = datetime.datetime.combine(day or datetime.datetime.now(ET).date(), datetime.time(hour, 10), ET)
+    mode = {'name': 'COLMI Ring 2', 'halfHourly': True, 'allOn': True, 'o2On': True, 'ringFields': ['sleep', 'hrv', 'stress', 'temp']}
+    if state == 'health': mode['remembered'] = True
+    if state == 'health-not-linked': mode['unlinked'] = True
+    seed = 'window.__LANDING_TEST__ = { noSW: true }; window.__MOCK_RING__ = ' + json.dumps(mode) + ';'
+    if state in ('health', 'health-off-night'): seed += 'if (!localStorage.getItem("tl.ring")) localStorage.setItem("tl.ring", JSON.stringify(' + json.dumps(pretend_ring(when, state == 'health-off-night')) + '));'
+    ctx = browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=2, color_scheme=scheme, timezone_id='America/New_York')
+    ctx.add_init_script(seed + '\n' + MOCK)
+    page = ctx.new_page(); errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: m.type == 'error' and 'Failed to load resource' not in m.text and errors.append(m.text))
+    page.clock.install(time=when)
+    page.goto(base + 'health.html')
+    page.wait_for_function('() => !!window.LandingHealth')
+    if state == 'health':
+        try: page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=20000)
+        except Exception: pass
+        page.wait_for_timeout(live)
+    try: page.evaluate('document.fonts.ready')
+    except Exception: pass
+    page.wait_for_timeout(300)
+    return ctx, page, errors
+
+
+def shoot_health(browser, base, out, hour=10):
+    out = pathlib.Path(out); out.mkdir(parents=True, exist_ok=True)
+    for scheme in ('light', 'dark'):
+        for state in HEALTH:
+            ctx, page, errors = open_health(browser, base, state, scheme, hour)
+            name = f'{state}-{scheme}'
+            page.screenshot(path=str(out / (name + '-top.png')))
+            page.screenshot(path=str(out / (name + '.png')), full_page=True)
+            plain = page.evaluate("""() => [...document.querySelectorAll('h1.h, h2.h')].filter(h => h.offsetParent && (!h.querySelector(':scope > .ico svg') || !(h.querySelector(':scope > .ht') || {}).textContent)).map(h => h.textContent.trim())""")
+            check(not plain, f'every section title on {state} ({scheme}) has its icon' + ('' if not plain else ': not ' + ', '.join(plain[:4])))
+            if state == 'health':
+                unfold(page); page.screenshot(path=str(out / f'health-open-{scheme}.png'), full_page=True)
+            check(not errors, f'no errors on {state} ({scheme})' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+            ctx.close()
+    print('pictures of Health in', out)
+
+
+def unfold(page):
+    page.evaluate('() => document.querySelectorAll("details").forEach(d => { if (d.offsetParent) d.open = true; })')
+    page.wait_for_timeout(300)
+
+
+# What Health takes from the main page, as the browser works it out: where it is on each page, and what must be the same.
+SAME = [('page', 'body', 'body', 'backgroundColor color fontFamily fontSize'),
+        ('cards', '#view-today section.sec', '#daySec', 'backgroundColor borderRadius boxShadow'),
+        ('titles', '#view-today h2.h .ht', '#daySec h2.h .ht', 'fontFamily fontSize fontWeight color'),
+        ('icon tiles', '#view-today h2.h .ico', '#daySec h2.h .ico', 'width height borderRadius'),
+        ('name at the top', '.mast .wordmark', '.mast .wordmark', 'fontFamily fontSize fontWeight color')]
+
+
+def same_look(browser, base, hour=10):
+    """Health is a page of its own, so nothing but these checks keeps it looking like the rest of the app."""
+    main, health = [(ROOT / 'site' / f).read_text(encoding='utf-8') for f in ('index.html', 'health.html')]
+    pieces = re.findall(r'\[look: ([^\]]+)\][^\n]*\n(.*?)\n[^\n]*\[end look\]', health, re.S)
+    for name, piece in pieces: check(piece in main, f"Health's copy of the {name} is the main page's" + ('' if piece in main else ': run tools/build_app.py --stamp'))
+    check(len(pieces) == 3, f'Health takes three pieces from the main page ({len(pieces)})')
+    style = """([sel, props]) => { const e = document.querySelector(sel); if (!e) return null; const s = getComputedStyle(e); return props.split(' ').map(p => s[p]); }"""
+    sky = """() => { const d = document.documentElement, s = getComputedStyle(d); return [d.dataset.tod, d.dataset.season, document.querySelector('meta[name="theme-color"]').content, s.getPropertyValue('--sky-a'), s.getPropertyValue('--sea-a')]; }"""
+    for scheme in ('light', 'dark'):
+        a, mpage, _ = open_view(browser, base, 'today', scheme, hour)
+        b, hpage, _ = open_health(browser, base, 'health-off-night', scheme, hour)
+        for name, there, here, props in SAME:
+            was, now = mpage.evaluate(style, [there, props]), hpage.evaluate(style, [here, props])
+            check(was and was == now, f"Health's {name}: the same as on the main page ({scheme})" + ('' if was == now else f': {was} there, {now} here'))
+        was, now = mpage.evaluate(sky), hpage.evaluate(sky)
+        check(was == now and all(now), f'Health shows the same harbor as the main page at {hour}:00 ({scheme}: {now[0]}, {now[1]})' + ('' if was == now else f': {was} there'))
+        a.close(); b.close()
+
+
+def health_fits(browser, base, hour=10):
+    """Nothing on Health sticks out of the screen, from a very small phone to a tablet, with everything unfolded."""
+    out = """() => { const w = document.documentElement.clientWidth;
+        return [...document.querySelectorAll('main *, .mast-in *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > w + 0.5 || r.left < -0.5); }).slice(0, 4).map(e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '.' + (e.className.baseVal ?? e.className))); }"""
+    for width in (320, 360, 412, 768):
+        for state in ('health', 'health-off-night'):
+            ctx, page, errors = open_health(browser, base, state, 'light', hour, width=width, live=0)
+            page.evaluate("() => { document.getElementById('ringName').textContent = 'A ring with quite a long name.'; }")      # as long as the page allows
+            sun_clear(page, f"the name and the ring's, {width} wide ({state})")
+            unfold(page); bad = page.evaluate(out)
+            check(not bad and not errors, f'{state} fits a screen {width} wide' + ('' if not bad else ': not ' + ', '.join(bad)) + ('' if not errors else ': ' + ' | '.join(errors[:3])))
             ctx.close()
 
 
@@ -213,13 +356,19 @@ def main():
     a.add_argument('--hour', type=int, default=10)
     a.add_argument('--inside', action='store_true')
     a.add_argument('--harbor', action='store_true', help='also the picture at the top at four hours and in four seasons')
+    a.add_argument('--only', choices=['page', 'health'], help='just the main page, or just Health')
     args = a.parse_args()
     httpd, base = serve()
     with sync_playwright() as pw:
         exe = chrome()
         browser = pw.chromium.launch(executable_path=exe, headless=True) if exe else pw.chromium.launch(headless=True)
-        shoot(browser, base, args.folder, args.hour, args.inside)
-        if args.harbor: harbor(browser, base, args.folder)
+        if args.only != 'health':
+            shoot(browser, base, args.folder, args.hour, args.inside)
+            if args.harbor: harbor(browser, base, args.folder)
+        if args.only != 'page' and not args.inside:
+            shoot_health(browser, base, args.folder, args.hour)
+            same_look(browser, base, args.hour)
+            health_fits(browser, base, args.hour)
         browser.close()
     httpd.shutdown()
     print('\n' + ('all good' if not FAILS else f'{len(FAILS)} failed'))

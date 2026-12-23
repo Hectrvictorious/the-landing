@@ -10,7 +10,7 @@ the ring stays connected after Health is closed, the Health card's week (how the
 chart for each number, a tap on a day), and Health reading the ring quietly as the app opens. Screenshots go to the folder given with --shots (light and dark).
 
 Needs: pip install playwright, and Chrome or Chromium. Run: python3 tools/test_health.py [--shots DIR]"""
-import argparse, functools, http.server, json, os, pathlib, shutil, socketserver, sys, threading
+import argparse, functools, http.server, json, os, pathlib, re, shutil, socketserver, sys, threading
 
 from playwright.sync_api import sync_playwright
 
@@ -43,6 +43,16 @@ def chrome():
     for p in ('/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'):
         if os.path.exists(p): return p
     return None
+
+
+def words(page, sel):
+    """What a part of the page says, as plain words with single spaces."""
+    return ' '.join(page.inner_text(sel).split())
+
+
+def row(page, n):
+    """What a row of This week says (0 is today), the way a screen reader reads it."""
+    return page.locator('#days .drow').nth(n).get_attribute('aria-label')
 
 
 def open_page(browser, base, mode, scheme='light', test=None):
@@ -419,6 +429,8 @@ def main():
         page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=15000)
         check(True, 'live heart rate comes back after the oxygen check')
         # the ring's heart-rate setting
+        check(page.is_hidden('#hrEvery'), "the ring's settings are folded away until they are wanted")
+        page.click('#setFold > summary')
         page.select_option('#hrEvery', '10')
         page.click('#bHrSet')
         page.wait_for_function("() => /every 10 minutes/.test(document.getElementById('hrSetNote').textContent)", timeout=8000)
@@ -432,8 +444,11 @@ def main():
         check(page.evaluate('window.__ringState.finds') == 1, 'Find my ring lights the ring')
         # picking another day
         page.locator('#days .drow').nth(1).click()
-        check(page.inner_text('#dayH').strip().lower() == 'yesterday', 'tapping a day shows that day')
-        page.locator('#days .drow').nth(0).click()
+        check(page.inner_text('#dayH').strip().lower() == 'yesterday', 'tapping a day of the week shows that day')
+        page.wait_for_function("() => { const r = document.getElementById('daySec').getBoundingClientRect(); return r.top >= 0 && r.top < 60; }", timeout=5000)
+        check(True, 'and brings its numbers into view')
+        page.locator('#week7 button').nth(6).click()
+        check(page.inner_text('#dayH').strip().lower() == 'today' and page.locator('#week7 button[aria-pressed="true"]').count() == 1 and page.locator('#days .drow.on').count() == 1, 'the row of days above the numbers does the same')
         # the ring drops the connection and comes back
         page.evaluate('window.__mockDrop()')
         page.wait_for_function("() => window.LandingHealth.state().state === 'ready'", timeout=15000)
@@ -479,14 +494,14 @@ def main():
         check(st['o2Writes'] == [1] and page.is_checked('#o2Auto'), "turns on the ring's own blood oxygen checks the first time")
         page.wait_for_selector('#sleepBox', state='visible', timeout=5000)
         check(page.inner_text('#sleepTotal') == '6 h 35 m', "shows last night's time asleep, less the 50 minutes heart rate says it took to fall asleep (" + page.inner_text('#sleepTotal') + ')')
-        check(page.inner_text('#sleepSpan') == 'asleep, 12:00 AM to 6:50 AM (the ring said 11:10 PM; 50 m falling asleep)', 'and when it began and ended, beside what the ring said (' + page.inner_text('#sleepSpan') + ')')
-        key = page.inner_text('#sleepKey')
-        check('Deep 1 h 35 m' in key and 'Light 4 h 15 m' in key and 'REM 1 h 35 m' in key and 'Awake 15 m' in key, 'and each stage\'s total (' + key.replace('\n', ' ') + ')')
+        check(words(page, '#sleepSpan') == 'asleep, 12:00 AM to 6:50 AM (the ring said 11:10 PM; 50 m falling asleep)', 'and when it began and ended, beside what the ring said (' + words(page, '#sleepSpan') + ')')
+        key = words(page, '#sleepKey')
+        check('Deep 1 h 35 m' in key and 'Light 4 h 15 m' in key and 'REM 1 h 35 m' in key and 'Awake 15 m' in key, 'and each stage\'s total (' + key + ')')
         check(page.locator('#sleepChart rect').count() >= 10, 'the sleep timeline draws the stages')
         box = page.locator('#sleepChart').bounding_box()
         page.locator('#sleepChart').hover(position={'x': box['width'] * 0.3, 'y': 50})
         check(page.is_visible('#tipSleep') and ' to ' in page.inner_text('#tipSleep'), 'the sleep timeline shows the stage under the pointer (' + page.inner_text('#tipSleep').replace('\n', ' ') + ')')
-        check('slept 6 h 35 m' in page.locator('#days .drow').nth(0).inner_text(), 'the week list says how long you slept')
+        check('slept 6 h 35 m, score ' in row(page, 0) and '6 h 35 m' in page.locator('#days .drow').nth(0).inner_text(), 'the week list says how long you slept (' + row(page, 0) + ')')
         hist = page.evaluate('window.LandingHealth.history()')
         yday = sorted(hist['days'])[-2]
         check(len(hist['days'][yday].get('o2h', [])) == 7, "the ring's own blood oxygen checks are kept by the hour (" + str(len(hist['days'][yday].get('o2h', []))) + ')')
@@ -502,6 +517,12 @@ def main():
         check(st['autoWrites'] == [[56, 1], [54, 1], [58, 1]], "turns on the ring's own HRV, stress and skin temperature checks the first time (" + str(st['autoWrites']) + ')')
         check(page.is_checked('#hrvAuto') and page.is_checked('#stressAuto') and page.is_checked('#tempAuto'), 'and shows them on under The ring')
         check(0 in st['hrvAsks'] and 1 in st['hrvAsks'] and st['stressAsks'] >= 1 and [0xbc, 0x25] in [x[:2] for x in st['bigAsks']], 'reads the HRV and stress logs and the skin temperature')
+        skins = page.evaluate("(() => { const h = window.LandingHealth.history(), d = Object.keys(h.days).sort(); return d.map(k => (h.days[k].temp || []).map(q => q[0])); })()")
+        check(len(skins) == 4 and skins[:3] == [list(range(48))] * 3, 'skin temperature comes in for every day the ring keeps, each reading at its own half hour (' + str([len(x) for x in skins]) + ' readings a day)')
+        page.evaluate("navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }")
+        page.click('#bCopy'); page.wait_for_function('() => !!window.__copied', timeout=3000)
+        told = next((x for x in page.evaluate('window.__copied').split('\n') if x.startswith('By itself')), '')
+        check('last temperature answer 206 bytes, 4 days read, begins bc 25 c8 00' in told and told.count(' 03 1e)') == 1, 'and the details for Claude say how the temperature answer begins, without its readings (' + told[:190] + ')')
         stats = page.inner_text('#stats')
         check('HRV, overnight' in stats and 'ms' in stats, 'shows HRV overnight (' + stats.replace('\n', ' ') + ')')
         check('Calories' in stats and 'kcal' in stats, 'and calories')
@@ -512,7 +533,7 @@ def main():
         check(skin.count() == 1 and 85 < float(skin.locator('b').inner_text().split()[0]) < 100, 'and skin temperature overnight, in Fahrenheit (' + (skin.inner_text().replace('\n', ' ') if skin.count() else '') + ')')
         head = page.text_content('#dayHead')
         check('HRV' in head and 'Skin' in head, 'the day as a table has HRV and skin temperature (' + head + ')')
-        check('HRV ' in page.locator('#days .drow').nth(1).inner_text() and 'skin ' in page.locator('#days .drow').nth(1).inner_text(), 'and the week list gives each day\'s HRV and skin temperature')
+        check('HRV ' in row(page, 1) and 'resting ' in row(page, 1) and ' steps' in row(page, 1), "and the week list gives each day's resting heart rate, HRV and steps (" + row(page, 1) + ')')
         check(not any(k in doc for k in ('hrv', 'stress', 'temp', 'sleep')), "they stay on the phone while the morning run doesn't take them")
         check('stay on this phone until the morning run is ready' in page.inner_text('#claudeNote'), 'and the Claude section says so')
         page.locator('#days .drow').nth(0).click()
@@ -520,11 +541,12 @@ def main():
         half = page.evaluate(NOW_HALF)
         stats = page.inner_text('#stats')
         if half >= 2:
-            check('Stress, lower is calmer' in stats and 'of 100' in stats, "today shows stress, from the ring's log for today (" + stats.replace('\n', ' ') + ')')
+            check('Stress' in stats and 'of 100' in stats and 'lower is calmer' in stats, "today shows stress, from the ring's log for today (" + stats.replace('\n', ' ') + ')')
             check('Stress' in page.text_content('#dayHead'), 'and the day as a table has it')
         else:
             check(True, 'just after midnight the ring has no stress for today yet, so that check waits (half hour ' + str(half) + ')')
         # a name for the ring
+        page.click('#setFold > summary')
         page.fill('#nick', 'Test Ring')
         page.click('#bNick')
         check(page.text_content('#ringName') == 'Test Ring', 'a name typed under The ring shows at the top')
@@ -621,7 +643,9 @@ def main():
         check(lk.get('h') == 'Your body may be fighting something' and len(lk.get('items', [])) == 4 and 'a day or two before a cold' in lk.get('note', '') and lk.get('warn', '').startswith('About blood oxygen'),
               "and keeps the same words for The Landing's Health card (" + json.dumps(lk)[:120] + ')')
         check(sum(1 for d in kept['days'].values() if d.get('sum')) == 11, "with a summary of every day kept, for the card's usual")
-        check('vs usual' in page.locator('.stat', has_text='Skin, overnight').inner_text(), 'the skin temperature tile gives the change from the usual')
+        check(' above usual' in page.locator('.stat', has_text='Skin, overnight').inner_text(), 'the skin temperature tile gives the change from the usual')
+        beside = [' '.join(page.locator('.stat', has_text=n).inner_text().split()) for n in ('Resting', 'HRV, overnight')]
+        check(all(re.search(r' (bpm|ms) usual \d+$', x) for x in beside), 'and resting heart rate and HRV stand beside their usual (' + '; '.join(beside) + ')')
         if a.shots:
             page.screenshot(path=os.path.join(a.shots, 'health-look.png'), full_page=True)
         page.evaluate(seed + '(2)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
@@ -648,12 +672,20 @@ def main():
         page.reload(); page.wait_for_function('() => !!window.LandingHealth')
         rests = page.evaluate('(() => { const H = window.LandingHealth, d = Object.keys(H.history().days).sort(); return [H.summary(d[d.length - 1]).rest, H.summary(d[0]).rest]; })()')
         check(rests == [67, 61], 'a ring that logs every half hour still gives a resting heart rate: its lowest half-hourly reading (' + str(rests) + ')')
+        page.click('#howBox > summary')
+        path = page.get_attribute('#dayChart path.chart-l', 'd') or ''
+        check(path.count('M') == 1 and path.count('L') > 40 and page.locator('#dayChart circle.chart-pt').count() == 0 and 'every 30 minutes' in words(page, '#dayHow'), 'its day is drawn as one line, not loose dots, and called what it is (' + words(page, '#dayHow')[:60] + ')')
         look = page.inner_text('#lookBox') if page.is_visible('#lookBox') else ''
         check('resting heart rate was 6 beats above your usual' in look, 'and a night with it higher than usual is noticed (' + look.replace('\n', ' ')[:80] + ')')
         page.evaluate('''(() => { const h = JSON.parse(localStorage.getItem('tl.ring')); const k = Object.keys(h.days).sort().pop();
           h.days[k].hr.v = h.days[k].hr.v.map((x, i) => (i === 0 || i === 6 ? x : 0)); localStorage.setItem('tl.ring', JSON.stringify(h)); })()''')
         page.reload(); page.wait_for_function('() => !!window.LandingHealth')
         check(page.evaluate('(() => { const H = window.LandingHealth, d = Object.keys(H.history().days).sort(); return H.summary(d[d.length - 1]).rest; })()') is None, 'but two readings in a day are not enough to call one resting')
+        page.evaluate('''(() => { const h = JSON.parse(localStorage.getItem('tl.ring')); delete h.days[Object.keys(h.days).sort().pop()]; localStorage.setItem('tl.ring', JSON.stringify(h)); })()''')
+        page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        check(page.is_hidden('#stats') and page.is_hidden('#chartSec') and 'Connect your ring to fill this in' in page.inner_text('#dayNote') and page.is_visible('#week7'), 'a day with nothing in it says so, with no empty tiles or charts')
+        page.locator('#week7 button').nth(5).click()
+        check(page.is_visible('#stats') and page.is_visible('#chartSec') and page.locator('#dayChart path.chart-l').count() == 1, 'and the day before it still has its own')
         check(not errors, 'no errors with a half-hourly log' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
 
@@ -678,12 +710,13 @@ def main():
         })'''
         page.evaluate(nights + '(10)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
         page.wait_for_selector('#sleepScore', state='visible', timeout=5000)
-        sc = page.inner_text('#sleepScore')
-        check(sc == "Sleep score 63, Attention. Sleep time 16 of 40, falling asleep 10 of 20 (the ring couldn't tell), deep 14 of 15, REM 14 of 15, awake 9 of 10.", 'Health gives last night a sleep score, its word, and what it was made of (' + sc + ')')
-        st = page.inner_text('#sleepSteady')
+        sc = words(page, '#sleepScore')
+        check(sc.startswith("Sleep score 63 Attention Sleep time 16 of 40 Falling asleep 10 of 20 Deep 14 of 15 REM 14 of 15 Awake 9 of 10 The ring couldn't tell how long falling asleep took"), 'Health gives last night a sleep score, its word, and what it was made of (' + sc + ')')
+        bars = page.evaluate("[...document.querySelectorAll('#sleepScore .meters i')].map(i => Math.round(parseFloat(getComputedStyle(i, '::before').width) / i.getBoundingClientRect().width * 100))")
+        check(bars == [40, 50, 93, 93, 90], 'with a bar for each part, as full as its points (' + str(bars) + ')')
+        st = words(page, '#sleepSteady')
         check(st == 'You fell asleep 1 h 30 m later than usual. Past 7 nights: you fell asleep between 11:00 PM and 12:30 AM, 1 h 30 m apart.', 'how far from the usual time sleep began, and how far the week\'s bedtimes spread (' + st + ')')
-        week = page.inner_text('#days')
-        check('slept 5 h 30 m, score 63' in week and 'slept 7 h 00 m, score 78' in week, 'This week gives each night its score (' + week.replace('\n', ' ')[:100] + ')')
+        check('slept 5 h 30 m, score 63' in row(page, 0) and 'slept 7 h 00 m, score 78' in row(page, 1), 'This week gives each night its score (' + row(page, 0) + '; ' + row(page, 1) + ')')
         if a.shots: page.locator('#sleepBox').screenshot(path=os.path.join(a.shots, 'health-sleep-score.png'))
         page.wait_for_function("() => Object.values(JSON.parse(localStorage.getItem('tl.ring') || '{}').days || {}).some(d => d.sum && d.sum.sleepStart != null)", timeout=5000)
         kept = page.evaluate("JSON.parse(localStorage.getItem('tl.ring'))")
@@ -704,7 +737,7 @@ def main():
         cctx.close()
         page.evaluate(nights + '(1)'); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
         page.wait_for_selector('#sleepScore', state='visible', timeout=5000)
-        check(page.inner_text('#sleepScore').startswith('Sleep score 63, Attention.'), 'with one night before it, Health already scores the night (' + page.inner_text('#sleepScore') + ')')
+        check(words(page, '#sleepScore').startswith('Sleep score 63 Attention '), 'with one night before it, Health already scores the night (' + words(page, '#sleepScore')[:40] + ')')
         check(page.is_hidden('#sleepSteady'), 'and says nothing about bedtimes yet')
         check(not errors, 'no errors scoring sleep' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         sctx.close()
@@ -714,6 +747,7 @@ def main():
         page.click('#bConnect')
         page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=25000)
         page.wait_for_timeout(500)
+        page.click('#setFold > summary')
         check('no temperature sensor' in page.inner_text('#tempNote') and not page.is_enabled('#tempAuto'), 'a ring with no temperature sensor: says so under The ring')
         check("didn't answer about HRV" in page.inner_text('#hrvNote'), 'a ring with no HRV: says so too')
         st = page.evaluate('window.__ringState')

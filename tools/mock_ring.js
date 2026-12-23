@@ -12,6 +12,7 @@
      noBig           no large-data channel (no sleep, no blood oxygen log)
      o2On            the ring already checks blood oxygen by itself (otherwise it says it doesn't)
      allOn           the ring already checks HRV, stress and skin temperature by itself (otherwise it says it doesn't)
+     halfHourly      the ring logs heart rate every half hour instead of every five minutes
      noTemp          the ring has no temperature sensor: it says no to the temperature setting and log
      noHrv           the ring's firmware has no HRV: it says no to the HRV setting and log
      ringFields      what The Landing's morning run takes besides the old fields (meta/config.ringFields), e.g. ['hrv']
@@ -34,7 +35,7 @@
   const bcd = n => ((Math.floor(n / 10) % 10) << 4) | (n % 10);
   const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
   const log = window.__ringLog = [];
-  const state = window.__ringState = { settings: { enabled: true, minutes: 5 }, o2: !!MODE.o2On, o2Writes: [], bigAsks: [], clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [],
+  const state = window.__ringState = { settings: { enabled: true, minutes: MODE.halfHourly ? 30 : 5 }, o2: !!MODE.o2On, o2Writes: [], bigAsks: [], clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [],
     hrv: !!MODE.allOn, stress: !!MODE.allOn, temp: !!MODE.allOn, autoWrites: [], hrvAsks: [], stressAsks: 0 };
 
   /* a made-up day: asleep until 6:30, a walk at 7:30, ordinary the rest; nothing logged after "now" today */
@@ -44,7 +45,7 @@
     for (let i = 0; i < 288; i++) {
       const min = i * 5;
       if (off === 0 && min > now.getHours() * 60 + now.getMinutes()) { v.push(0); continue; }
-      if (i % 17 === 3) { v.push(0); continue; }                    // the odd missed reading
+      if (i % 17 === 3 || (MODE.halfHourly && i % 6)) { v.push(0); continue; }      // the odd missed reading
       let bpm = min < 390 ? 56 + ((i * 7) % 5) : min >= 450 && min < 490 ? 112 + ((i * 3) % 14) : 68 + ((i * 11) % 15);
       if (off === 1) bpm += 2;
       v.push(bpm);
@@ -104,11 +105,12 @@
     send(pk(cmd, [1, 30].concat(v.slice(0, 12))));
     for (let n = 2; n <= 4; n++) send(pk(cmd, [n].concat(v.slice(12 + (n - 2) * 13, 12 + (n - 1) * 13))));
   }
-  /* skin temperature, on the hour and at half past: about 34 °C at night and 33 by day (r = (°C - 20) * 10) */
+  /* skin temperature, on the hour and at half past: about 34 °C at night and 33 by day (r = (°C - 20) * 10). Each day is
+     50 bytes, as on the real rings: how many days ago, 30 (the minutes between readings), and 48 readings. */
   function tempPacket() {
     const body = [];
-    [1, 0].forEach(ago => {
-      body.push(ago);
+    [3, 2, 1, 0].forEach(ago => {
+      body.push(ago, 30);
       for (let h = 0; h < 24; h++) for (let k = 0; k < 2; k++) {
         const half = h * 2 + k;
         body.push(ago === 0 && half >= nowHalf() ? 0 : h < 7 ? 140 + (half % 3) : 130 + (half % 4));

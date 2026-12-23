@@ -269,24 +269,25 @@
     return out;
   }
 
-  /* Skin temperature the ring measured by itself, laid out like the blood oxygen log: for each day, how many days ago,
-     then 24 pairs, the readings on the hour and at half past. A reading r is r / 10 + 20 degrees Celsius; 0 means none.
-     Each day comes back as [half hour (0 to 47), degrees Celsius] pairs, readings outside 25 to 42 left out. */
+  /* Skin temperature the ring measured by itself: for each day, oldest first and today last, how many days ago it was,
+     the minutes between readings (30), then 48 readings from midnight on. A reading r is r / 10 + 20 degrees Celsius; 0
+     means none. Each day comes back as [half hour (0 to 47), degrees Celsius] pairs, readings outside 25 to 42 left out.
+     A day that doesn't say 30 isn't laid out this way, so it is left out: no reading is better than one at the wrong
+     hour. (Until December 23, 2026 the 30 was taken for the first reading. The oldest day came out half an hour late and
+     every day after it was lost.) */
+  const TEMP_DAY = 50, TEMP_STEP = 30;
   function tempDays(p) {
     const out = [];
-    if (!p || p.length < 7 || p[0] !== 0xbc || p[1] !== BIG.TEMP) return out;
-    const len = u16(p, 2);
-    if (len < 49) return out;                    // not even one whole day: no log (Gadgetbridge expects 50 or more)
-    let i = 6, ago = -1;
-    while (ago !== 0 && i - 6 < len && i < p.length) {
-      ago = p[i]; i++;
+    if (!p || p.length < 6 + TEMP_DAY || p[0] !== 0xbc || p[1] !== BIG.TEMP) return out;    // not even one whole day: no log
+    const end = Math.min(p.length, 6 + u16(p, 2));
+    for (let i = 6; i + TEMP_DAY <= end; i += TEMP_DAY) {
+      if (p[i + 1] !== TEMP_STEP) continue;
       const halves = [];
-      for (let h = 0; h < 24 && i + 1 < p.length; h++) {
-        [p[i], p[i + 1]].forEach((r, k) => { const c = Math.round((r / 10 + 20) * 10) / 10; if (r && c >= 25 && c <= 42) halves.push([h * 2 + k, c]); });
-        i += 2;
-        if (i - 6 >= len) break;
+      for (let k = 0; k < 48; k++) {
+        const r = p[i + 2 + k], c = Math.round((r / 10 + 20) * 10) / 10;
+        if (r && c >= 25 && c <= 42) halves.push([k, c]);
       }
-      out.push({ ago: ago, halves: halves });
+      out.push({ ago: p[i], halves: halves });
     }
     return out;
   }
