@@ -382,6 +382,10 @@ def go_live(browser, W):
     text = phone.card()
     check('Your taps need one step on GitHub' in text and f'All {waiting} taps are safe on this phone, the oldest from ' + datetime.datetime.fromtimestamp(start).strftime('%A, %B ') + str(datetime.datetime.fromtimestamp(start).day) in text, 'it says how many taps are safe, and since when: ' + text.split('\n')[2][:200] if text else 'no card')
     check(phone.status()['waiting'] == waiting and phone.js('() => localStorage.getItem("tl.out")') is None, 'the old outbox is gone and nothing is lost with it')
+    foot = phone.page.text_content('#todayFoot'); phone.js('() => { location.hash = "#horizon"; }'); phone.page.wait_for_selector('#apH')
+    device = phone.page.inner_text('#view-horizon'); phone.js('() => { location.hash = "#today"; }'); phone.page.wait_for_selector('#tapCard')
+    said = f'{waiting} taps are waiting to go out.'
+    check(said in foot and said + ' They\'re saved here.\n' in device and 'at the top of Today' in device, 'the end of Today and This device say the same, and where the step is')
     if SHOTS: phone.page.screenshot(path=f'{SHOTS}/1-one-step.png')
 
     # The step on GitHub: the form, a wrong paste, a key that isn't allowed, and the right one.
