@@ -29,6 +29,10 @@
   /* Numbers The Landing's morning run takes only once its tool knows them: the run says so in meta/config.ringFields,
      which reaches this phone with each edition. Until then they stay on this phone. */
   const LATER_FIELDS = ['sleep', 'hrv', 'stress', 'temp'];
+  /* Two details inside the night came later still: how long falling asleep took, and when the ring itself said sleep
+     began. They go only once ringFields names this too. A tool that doesn't know a field turns the whole day away, so
+     sending them early would cost the heart rate, the steps and the night itself. */
+  const NIGHT_EXTRA = 'fall';
   const USUAL_NIGHTS = 5;          // nights of history before the page compares a night with this ring's usual
   const SVG = 'http://www.w3.org/2000/svg';
   /* Opened over The Landing's own page (page.js), not as a page of its own. */
@@ -200,13 +204,13 @@
     out.asleep = out.deep + out.light + out.rem;
     return out.asleep > 0 ? out : null;
   }
-  /* The ring's night, corrected for what a ring misses (Dec 19, 2026: Josh's Galaxy Watch saw 51 minutes of lying
-     awake before sleep and 6 h 04 m asleep on a night the ring called 7 h 17 m from 12:34 AM). A ring reads lying still
-     as sleep, so it starts the night early and never sees how long falling asleep took. Heart rate shows it: it keeps
-     falling until sleep really starts. So the night is counted from the first of two readings in a row within 10 beats
-     of the night's lowest half hour (looked for in the first two hours), and the ring's sleep before that counts as falling asleep (fall, in minutes),
-     taken from its light sleep first. That needs the ring's log every 10 minutes or more often; with a sparser log
-     fall is null (unknown) and nothing is moved.
+  /* The ring's night, corrected for what a ring misses (since December 19, 2026, when a watch worn the same night
+     showed the difference). A ring reads lying still as sleep, so it starts the night early and never sees how long
+     falling asleep took. Heart rate shows it: it keeps falling until sleep really starts. So the night is counted from
+     the first of two readings in a row within 10 beats of the night's lowest half hour (looked for in the first two
+     hours), and the ring's sleep before that counts as falling asleep (fall, in minutes), taken from its light sleep
+     first. That needs the ring's log every 10 minutes or more often; with a sparser log fall is null (unknown) and
+     nothing is moved.
      fellAt: when sleep began (minutes from this day's midnight), actual: minutes asleep, deepA and remA: the same
      after the move. start, asleep, deep and rem stay the ring's own, for its timeline. */
   const FALL_NEAR = 10, FALL_MOST = 120;
@@ -255,7 +259,7 @@
     hrSet: null,           // { enabled, minutes }
     o2Set: null,           // { enabled }: whether the ring measures blood oxygen by itself (false: it didn't answer)
     hrvSet: null, stressSet: null, tempSet: null,     // the same for HRV, stress and skin temperature
-    ringFields: [],        // which of LATER_FIELDS The Landing's morning run takes (meta/config.ringFields)
+    ringFields: [],        // which of LATER_FIELDS and NIGHT_EXTRA The Landing's morning run takes (meta/config.ringFields)
     kept: null,            // at this opening, Chrome had the ring ('yes'), didn't ('no'), or can't look rings up ('off')
     lookedUp: null,        // how many rings Chrome said it remembers for this app at opening
     viaList: false,        // the remembered ring couldn't be reached: Connect opens Chrome's list (which looks for it)
@@ -822,7 +826,11 @@
     const o2 = (Array.isArray(x.o2h) ? x.o2h : []).map(h => [h[0] * 60 + 30, Math.round((h[1] + h[2]) / 2)]).concat(Array.isArray(x.spo2) ? x.spo2.slice(-24) : []);
     if (o2.length) d.spo2 = o2.sort((a, b) => a[0] - b[0]).slice(-48);
     /* sleep, HRV, stress and skin temperature, once the morning run takes them (minutes from this day's midnight) */
-    if (can('sleep') && m.sleep) d.sleep = { start: m.sleep.fellAt, end: m.sleep.end, asleep: m.sleep.actual, deep: m.sleep.deepA, light: m.sleep.lightA != null ? m.sleep.lightA : m.sleep.light, rem: m.sleep.remA, awake: m.sleep.awake, fall: m.sleep.fall, ringStart: m.sleep.start };
+    if (can('sleep') && m.sleep) {
+      d.sleep = { start: m.sleep.fellAt, end: m.sleep.end, asleep: m.sleep.actual, deep: m.sleep.deepA, light: m.sleep.lightA != null ? m.sleep.lightA : m.sleep.light, rem: m.sleep.remA, awake: m.sleep.awake };
+      /* when the ring couldn't tell how long falling asleep took, that number is left out: an empty one is refused */
+      if (can(NIGHT_EXTRA)) { d.sleep.ringStart = m.sleep.start; if (m.sleep.fall != null) d.sleep.fall = m.sleep.fall; }
+    }
     const halves = (a, lo, hi) => (Array.isArray(a) ? a : []).slice(0, 48).map((v, i) => [i * 30, v]).filter(q => q[1] >= lo && q[1] <= hi);
     if (can('hrv') && halves(x.hrv, 5, 250).length) d.hrv = halves(x.hrv, 5, 250);
     if (can('stress') && halves(x.stress, 1, 100).length) d.stress = halves(x.stress, 1, 100);
@@ -836,7 +844,7 @@
   async function readFields(db) {
     try {
       const c = (await db.doc('meta/config').get()).data() || {};
-      S.ringFields = Array.isArray(c.ringFields) ? LATER_FIELDS.filter(k => c.ringFields.indexOf(k) >= 0) : [];
+      S.ringFields = Array.isArray(c.ringFields) ? LATER_FIELDS.concat(NIGHT_EXTRA).filter(k => c.ringFields.indexOf(k) >= 0) : [];
     } catch (e) { /* keep what was known */ }
   }
   let sending = false;
@@ -1048,8 +1056,8 @@
   /* ---------- the sleep score ----------
      The same score The Landing's Health card shows (page.js, sleepScoreOf), worked out the same way from the same
      nights. Since December 19, 2026 it is built like Samsung Health's, from the five parts Samsung names, so it lines
-     up with Josh's Galaxy Watch (Samsung doesn't publish its weights; these give 70 for the watch's numbers of Dec 19,
-     the 70 Samsung gave):
+     up with a Galaxy Watch worn the same night (Samsung doesn't publish its weights; these were fitted to one such
+     night):
      - actual sleep time, 40 points: all of them from 7 h 45 m asleep, none at 4 hours or less;
      - deep sleep, 15: all of them at a fifth of the night or more;
      - REM sleep, 15: all of them at a fifth of the night or more;
@@ -1234,7 +1242,7 @@
     $('claudeNote').textContent = S.claude === 'unlinked'
       ? 'This phone isn\'t linked to The Landing yet, so the ring\'s numbers stay on this phone. Open The Landing here and link this phone to send them to Claude.'
       : 'Each day\'s numbers go to Claude, sealed, with the rest of The Landing: the heart-rate log, resting heart rate, steps, distance, calories, and any live or blood oxygen readings' +
-        (S.ringFields.length === LATER_FIELDS.length ? ', with sleep, HRV, stress and skin temperature. '
+        (LATER_FIELDS.every(k => S.ringFields.indexOf(k) >= 0) ? ', with sleep, HRV, stress and skin temperature. '
           : '. Sleep, HRV, stress and skin temperature stay on this phone until the morning run is ready for them. ') + (sent ? 'Last sent ' + whenText(sent) + '.' : 'Nothing sent yet.');
   }
 
