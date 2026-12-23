@@ -6,7 +6,7 @@
   const hex = c => (/^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : '#8a96a0');
   const safeUrl = u => (/^https:\/\//i.test(String(u || '')) ? u : '');
 
-  const VIEWS = ['today', 'checkin', 'life', 'loops', 'horizon'];
+  const VIEWS = ['today', 'checkin', 'social', 'life', 'loops', 'horizon'];
   const isView = v => VIEWS.indexOf(v) >= 0;
 
   const S = {
@@ -14,10 +14,11 @@
     days: [], dayIdx: 0, loops: {}, gotLoops: false, areas: [], areaMap: {}, stars: [], feeds: [], inbox: [], status: null,
     asks: {}, gotAsks: false, checkins: {}, readings: [], ring: [], hDay: '', learned: {}, week: null, weekId: '', config: {}, next: null,
     view: 'today', openLoops: {}, openAreas: {}, help: {}, dropArm: null,
-    multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '',
+    multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '', pickAgain: false, cSkip: '',
     habits: {}, gotHabits: false, hEdit: null, hArm: null, hWhy: false,
     add: '', addR: { due: '', time: '', repeat: '' }, addC: { ans: 'yesno', freq: 'daily', days: [] }, addO: '', remAll: false, mArm: null,
     tts: null, speaking: false, dict: null, listening: false, sample: null,
+    social: null, gotSocial: false, soDays: {}, gotSoDays: false, soWord: { id: '', n: 0 }, soWho: '', soOpen: {}, soNote: '', soAdd: null,
     notes: {}, n2c: '', n2cMeta: {}, n2cSeen: {}
   };
 
@@ -152,7 +153,7 @@
      key, title, said, reply, at}]}. The answer shows under the section it was about and, until he taps Got it, at the top
      of Today. Got it adds an inbox answer with ref "seen/<id>"; the next pass then takes that answer out of meta/notes.
      Every write here is one the phone app may make. */
-  const VIEW_NAME = { today: 'Today', checkin: 'Check in', life: 'Life', loops: 'Loops', horizon: 'Horizon' };
+  const VIEW_NAME = { today: 'Today', checkin: 'Check in', social: 'Social', life: 'Life', loops: 'Loops', horizon: 'Horizon' };
   const unesc = s => String(s).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
   const n2cSlug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'section';
   const n2cId = k => 'n2c-' + String(k).replace(/[^A-Za-z0-9_-]/g, '-');
@@ -240,6 +241,7 @@
     trophy: '<path d="M8 4.5h8V9a4 4 0 0 1-8 0z"/><path d="M8 6.5H5.5A2.5 2.5 0 0 0 8 10M16 6.5h2.5A2.5 2.5 0 0 1 16 10M12 13v3.5M9 20h6M10 16.5h4"/>',
     pencil: '<path d="M4.5 19.5l1-4.3L15.8 4.9a2 2 0 0 1 2.9 2.9L8.4 18.1z"/><path d="M13.8 6.9l2.9 2.9"/>',
     heart: '<path d="M12 19.5s-7-4.3-7-9.6A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.3c0 5.3-7 9.6-7 9.6z"/>',
+    people: '<circle cx="9" cy="8.5" r="3.3"/><path d="M3.2 19c.4-3.4 2.7-5.200 5.800-5.200s5.400 1.800 5.800 5.200M15.300 5.500a3.100 3.100 0 0 1 0 6M17.200 14.300c2 .6 3.300 2.200 3.600 4.700"/>',
     plus: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
     bolt: '<path d="M13 3.5L5.5 13.5H11l-1 7 7.5-10H12z"/>',
     habit: '<path d="M18.5 9A7 7 0 0 0 6 7.5M5.5 15A7 7 0 0 0 18 16.5"/><path d="M6 4v3.8h3.8M18 20v-3.8h-3.8"/>',
@@ -264,7 +266,8 @@
   const svgI = (n, cls) => '<svg' + (cls === '' ? '' : ' class="' + (cls || 'i') + '"') + ' viewBox="0 0 24 24" aria-hidden="true">' + (ICO[n] || ICO.dot) + '</svg>';
   const tile = (n, hue) => '<span class="ico ' + hue + '" aria-hidden="true">' + svgI(n, '') + '</span>';
   /* each section title's icon and colour, by its id; the ones without an id, by how the title begins */
-  const HEADS = { rmH: 'bell amber', bkH: 'back violet', tH: 'list spruce', qH: 'ask coral', n2cH: 'chat violet', fH: 'spark teal', cH: 'cal blue',
+  const HEADS = { soM: 'people teal', soL: 'list spruce', soW: 'calok blue', soP: 'people teal',
+    rmH: 'bell amber', bkH: 'back violet', tH: 'list spruce', qH: 'ask coral', n2cH: 'chat violet', fH: 'spark teal', cH: 'cal blue',
     capH: 'pencil spruce', wH: 'trophy green', ciRg: 'heart rose', ciA: 'plus spruce', ciN: 'bolt amber', ciH: 'habit green', ciQ: 'ask coral',
     ciU: 'toggle coral', ciW: 'calok blue', ciR: 'pulse rose', ciC: 'moon violet', ciD: 'dots green', ciK: 'bulb amber', ciF: 'star slate', apH: 'phone slate' };
   const HEAD_TITLES = [[/^Needs a yes or no/, 'toggle coral'], [/^This week/, 'cal blue'], [/^Later/, 'cal slate'], [/^No date/, 'stack slate'],
@@ -298,6 +301,7 @@
     VIEWS.forEach(v => { $('view-' + v).hidden = S.view !== v; });
     if (S.view === 'today') renderToday();
     else if (S.view === 'checkin') renderCheckin();
+    else if (S.view === 'social') renderSocial();
     else if (S.view === 'life') renderLife();
     else if (S.view === 'loops') renderLoops();
     else renderHorizon();
@@ -334,6 +338,7 @@
     const c = $('loopCount'); c.hidden = !n; c.textContent = n;
     const q = openAsks().length;
     const a = $('askCount'); a.hidden = !q; a.textContent = q > 9 ? '9+' : q;
+    $('socialCount').hidden = !soWaits();
   }
 
   function stateNotice() {
@@ -368,6 +373,13 @@
   const TELL_PH = 'What should change, or what did you mean?';
   const TELL_SENT = 'Sent to Claude. It comes back with the next edition.';
   const canTellLoop = L => !!L && (L.status === 'open' || L.status === 'unsure' || L.status === 'waiting');
+  /* "Hand it to Claude" shows wherever he may look for it: on a task Claude has offered to take, without opening it, on
+     that task's line of today's list, and above the box for his own words. Until December 23, 2026 a closed task had only
+     Edit, and Edit's box took the button's place, so a first step that said "Tap Hand it to Claude, just below" pointed
+     at nothing. */
+  const canHandOver = L => !!L && (L.status === 'open' || L.status === 'unsure') && L.kind !== 'reminder';
+  const offersHand = L => canHandOver(L) && L.status === 'open' && !!L.offer && (!hand(L) || hand(L).status === 'cancelled');
+  const handButton = L => '<button class="btn small" type="button" data-act="handoff" data-id="' + esc(L.id) + '">Hand it to Claude</button>';
   const focusField = fid => requestAnimationFrame(() => requestAnimationFrame(() => { const el = $(fid); if (el && el.offsetParent !== null) { try { el.focus(); } catch (e) { /* focus is a nicety */ } } }));
   function handBlock(L, live) {
     const h = hand(L); const id = esc(L.id); const st = h ? String(h.status || '') : '';
@@ -386,16 +398,16 @@
         (r.body ? '<div class="row"><button class="link" type="button" data-act="handshow" data-id="' + id + '" aria-expanded="' + open + '">' + (open ? 'Hide it' : 'Show it') + '</button>' + (open ? '<button class="link" type="button" data-act="handcopy" data-id="' + id + '">Copy</button>' : '') + '</div>' + (open ? '<div class="body">' + richText(r.body) + '</div>' : '') : '') +
         (link ? '<div class="row"><a class="link" href="' + esc(link) + '" target="_blank" rel="noopener">Open the full version ↗</a></div>' : '') +
         (live ? (S.handFix[L.id] ? field(st === 'cant' ? 'Your answer' : 'What should change?', 'handfix', 'Send it back') :
-          '<div class="row">' + (st !== 'seen' && L.status !== 'done' ? '<button class="btn small primary" type="button" data-act="handseen" data-id="' + id + '">' + (r.finishes ? 'Looks good. That\'s done.' : 'Looks good') + '</button>' : '') +
+          /* a finished task's answer needs a way off Today too: until December 23, 2026 it had only Change something, and stayed */
+          '<div class="row">' + (st !== 'seen' ? '<button class="btn small primary" type="button" data-act="handseen" data-id="' + id + '">' + (L.status === 'done' ? 'Got it' : r.finishes ? 'Looks good. That\'s done.' : 'Looks good') + '</button>' : '') +
           '<button class="btn small" type="button" data-act="handfixopen" data-id="' + id + '">' + (st === 'cant' ? 'Answer Claude' : 'Change something') + '</button></div>') : '') + '</div>';
     }
-    const canHand = (L.status === 'open' || L.status === 'unsure') && L.kind !== 'reminder';
+    const canHand = canHandOver(L), telling = !!S.handTell[L.id];
     if (!live || !canTellLoop(L)) return '';
-    if (S.handTell[L.id]) return '<div class="hand offer">' + field(TELL_PH, 'handtell', 'Send to Claude') +
-      '<div class="row"><button class="link" type="button" data-act="handtellopen" data-id="' + id + '">Never mind</button></div></div>';
     return '<div class="hand offer">' + (L.offer && canHand ? '<p class="meta">Claude can take this: ' + esc(L.offer) + '</p>' : '') +
-      '<div class="row">' + (canHand ? '<button class="btn small" type="button" data-act="handoff" data-id="' + id + '">Hand it to Claude</button>' : '') +
-      '<button class="btn small" type="button" data-act="handtellopen" data-id="' + id + '">Edit and send to Claude</button></div></div>';
+      (canHand || !telling ? '<div class="row">' + (canHand ? handButton(L) : '') +
+        (telling ? '' : '<button class="btn small" type="button" data-act="handtellopen" data-id="' + id + '">Edit and send to Claude</button>') + '</div>' : '') +
+      (telling ? field(TELL_PH, 'handtell', 'Send to Claude') + '<div class="row"><button class="link" type="button" data-act="handtellopen" data-id="' + id + '">Never mind</button></div>' : '') + '</div>';
   }
   /* What has come back and not been looked at yet, gathered at the top of Today. */
   function backBlock(live, skipId) {
@@ -727,7 +739,7 @@
 
   /* ---------- the hour ----------
      The top of Today changes through the day: the plan in the morning, the one thing in the hour he says hard things
-     go best, what's left in the afternoon, the evening's items and Close the day at night. It reads the clock; no run needed. */
+     go best, what's left in the afternoon, the evening's items at night, with how the day went and tonight's bedtime. It reads the clock; no run needed. */
   function hardWindow() {
     const pref = S.prefs && S.prefs.hardThingTime; const A = askList().find(a => a.sets === 'hardThingTime' && a.status === 'answered');
     const v = String((pref && pref.value) || (A && A.answer) || '');
@@ -750,7 +762,6 @@
     const w = hardWindow();
     const nextLine = next ? '<p><b>Next:</b> ' + esc(next.it.time) + ' · ' + esc(next.it.title) + '</p>' : '';
     const pm = d.afternoon && d.afternoon.line ? '<p class="meta">After lunch' + (d.afternoon.writtenLabel ? ', ' + esc(d.afternoon.writtenLabel) : '') + ': ' + esc(d.afternoon.line) + '</p>' : '';
-    const close = !c.rating ? '<div class="row"><button class="btn small" type="button" data-act="nav" data-id="checkin">Close the day</button></div>' : '';
     let eyebrow, body;
     if (oneOpen && t >= w.from && t < w.to) {
       eyebrow = 'Your hour for the hard thing';
@@ -769,11 +780,11 @@
       const eve = left.filter(it => { const k = clockOf(it.time); return k != null ? k >= 17 : /even|tonight|night/i.test(String(it.time || '')); }).slice(0, 3);
       eyebrow = 'This evening';
       body = (eve.length ? '<p>' + eve.map(it => esc(it.title)).join(' · ') + '</p>' : '<p>Nothing left that needs you tonight.</p>') +
-        (oneLanded ? '<p class="meta">The one thing landed today.</p>' : '') + pm + close;
+        (oneLanded ? '<p class="meta">The one thing landed today.</p>' : '') + pm + closeHere() + bedtimeLine();
     } else {
       const landed = items.filter(isDone).length + loopList().filter(x => x.status === 'done' && Date.parse(x.doneAt || '') && fYMD.format(new Date(x.doneAt)) === todayYMD() && !items.some(it => it.loopId === x.id)).length;
       eyebrow = 'The day is done';
-      body = '<p>' + (landed ? landed + ' thing' + (landed === 1 ? '' : 's') + ' landed today.' : 'Nothing more is owed tonight. What didn\'t happen keeps.') + '</p>' + close + '<p class="meta">Tomorrow\'s page is ready before 9.</p>';
+      body = '<p>' + (landed ? landed + ' thing' + (landed === 1 ? '' : 's') + ' landed today.' : 'Nothing more is owed tonight. What didn\'t happen keeps.') + '</p>' + closeHere() + '<p class="meta">Tomorrow\'s page is ready before 9.</p>' + bedtimeLine();
     }
     return '<section class="now" aria-label="Right now"><div class="eyebrow">' + eyebrow + '</div>' + body + '</section>';
   }
@@ -837,14 +848,24 @@
     }
     return h + (A.why ? '<p class="why">Why I ask: ' + esc(A.why) + '</p>' : '') + '<div class="row"><button class="link" type="button" data-act="skipask" data-id="' + id + '">Skip this one</button></div></div>';
   }
-  /* The day's one-tap checks (energy, sleep). compact = the single line shown on Today. */
+  /* The day's one-tap checks (energy, sleep, mood, body, and any he added). Check in shows them all. Today asks one at a
+     time (December 23, 2026): the first without an answer, with the answers so far on one line above it. Until then Today
+     only ever asked the first, and the others waited under Check in. "Skip the rest" ends it for the day, on this
+     device. */
+  function checkRow(k, cur) {
+    const kid = esc(k.id);
+    return '<div class="seg"><span class="lab">' + esc(k.label) + '</span><div class="row">' + k.options.map(o => '<button class="btn small" type="button" data-act="check" data-id="' + kid + '" data-val="' + esc(o.v) + '" aria-pressed="' + (cur === o.v ? 'true' : 'false') + '">' + esc(o.t) + '</button>').join('') + '</div></div>';
+  }
+  const checksSkipped = () => { if (S.cSkip === todayYMD()) return true; try { return localStorage.getItem('tl.cskip') === todayYMD(); } catch (e) { return false; } };
   function checkStrip(compact) {
-    const c = checkin();
-    return checks().slice(0, compact ? 1 : 8).map(k => {
-      const cur = c[k.id]; const kid = esc(k.id);
-      if (compact && cur) { const o = k.options.find(x => x.v === cur); return '<p class="meta">' + esc(k.label) + ': <b>' + esc(o ? o.t : cur) + '</b> · <button class="link inline" type="button" data-act="check" data-id="' + kid + '" data-val="">change</button></p>'; }
-      return '<div class="seg"><span class="lab">' + esc(k.label) + '</span><div class="row">' + k.options.map(o => '<button class="btn small" type="button" data-act="check" data-id="' + kid + '" data-val="' + esc(o.v) + '" aria-pressed="' + (cur === o.v ? 'true' : 'false') + '">' + esc(o.t) + '</button>').join('') + '</div></div>';
-    }).join('');
+    const c = checkin(), list = checks().slice(0, 8);
+    if (!compact) return list.map(k => checkRow(k, c[k.id])).join('');
+    const said = list.filter(k => c[k.id]), next = checksSkipped() ? null : list.find(k => !c[k.id]);
+    return (said.length ? '<div class="chips">' + said.map(k => {
+      const o = k.options.find(x => x.v === c[k.id]), a = o ? o.t : c[k.id];
+      return '<button class="chip said" type="button" data-act="check" data-id="' + esc(k.id) + '" data-val="" aria-label="' + esc(k.label + ': ' + a + '. Tap to change it.') + '">' + esc(k.label) + ' <b>' + esc(a) + '</b></button>';
+    }).join('') + '</div>' : '') +
+      (next ? checkRow(next, '') + (said.length ? '<button class="link inline skip" type="button" data-act="checkskip">Skip the rest</button>' : '') : '');
   }
 
   /* The edition may carry up to two other candidates. Which one he is looking at is saved with the day's check-in. */
@@ -896,11 +917,39 @@
   const tellPrefix = it => 'About "' + String(it.title || '').slice(0, 120) + '" on today\'s list: ';
   const tellRef = (d, it) => 'today/' + d.date + '/' + it.id;
   function todaySent(d, it, LT) {
-    if (LT) { const h = hand(LT); return h && h.status === 'asked' && h.changes ? { text: String(h.changes), id: LT.id, act: 'handback' } : null; }
+    if (LT) { const h = hand(LT); return h && h.status === 'asked' ? { text: String(h.changes || ''), id: LT.id, act: 'handback' } : null; }
     const ref = tellRef(d, it); const n = S.inbox.filter(x => x.kind === 'capture' && x.ref === ref).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
     if (!n) return null;
     const pre = tellPrefix(it); const text = String(n.text || '');
     return { text: text.indexOf(pre) === 0 ? text.slice(pre.length) : text, id: n.id, act: 'uncap' };
+  }
+  /* ---------- the workout: a box for each move ----------
+     Asked for on November 23, 2026: a daily workout with boxes to tick. The daily line came first, with the moves in a
+     sentence under it. Since December 23 each move has its own boxes, one for each time it is done.
+     The moves live in his settings, not in this file: meta/config.workout { item: the id of the daily line, times: how often
+     each move is done, days: { A: [{ id, name, count }], B: [...] } }. The line's title says which day it is ("Day A").
+     A box is a tick on that day's edition, "<item>:<move>:<time>", beside the line's own tick, so it is saved and carried
+     like any other. One move counts: the first box ticks the line, and the habit tied to it, and clearing the last one
+     clears the line again. */
+  const MOVES_SAID = /\s*(?:Each move done|One move counts)[^.]*\./g;           // what the boxes say already, left out of the line's note
+  function workoutOf(it) {
+    const W = S.config.workout; if (!W || typeof W !== 'object' || !it || it.loopId || it.id !== W.item) return null;
+    const on = /\bDay ([A-Z])\b/.exec(String(it.title || '')); const list = on && W.days && W.days[on[1]];
+    const moves = (Array.isArray(list) ? list : []).filter(m => m && m.id && m.name).slice(0, 8); if (!moves.length) return null;
+    const times = Math.min(4, Math.max(1, Math.round(Number(W.times)) || 1));
+    const key = (m, n) => it.id + ':' + m.id + ':' + n; const keys = [];
+    moves.forEach(m => { for (let n = 1; n <= times; n++) keys.push(key(m, n)); });
+    return { moves: moves, times: times, key: key, keys: keys };
+  }
+  function workoutBlock(d, it, W) {
+    const tk = d.ticks || {}; const done = W.keys.filter(k => tk[k]).length; const nth = ['1st', '2nd', '3rd', '4th'].slice(0, W.times);
+    return '<div class="wk" style="--times:' + W.times + '">' +
+      (W.times > 1 ? '<div class="wk-r wk-h" aria-hidden="true"><span>Each one ' + ['twice', 'three times', 'four times'][W.times - 2] + '</span>' + nth.map(x => '<i>' + x + '</i>').join('') + '</div>' : '') +
+      W.moves.map(m => '<div class="wk-r"><span>' + esc(m.name) + (m.count ? ' <small>' + esc(m.count) + '</small>' : '') + '</span>' + nth.map((x, i) => {
+        const k = W.key(m, i + 1), on = !!tk[k];
+        return '<button class="tick" type="button" data-act="wmove" data-id="' + esc(it.id) + '" data-val="' + esc(k) + '" aria-pressed="' + on + '" aria-label="' + esc((on ? 'Done: ' : 'Mark done: ') + m.name + (W.times > 1 ? ', ' + x + ' time' : '')) + '"></button>';
+      }).join('') + '</div>').join('') +
+      '<p class="meta" aria-live="polite">' + (!done ? 'One move counts.' : done < W.keys.length ? 'That counts. Stop here or keep going.' : 'All of it. Nicely done.') + '</p></div>';
   }
   const feedLines = v => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\n+/) : []).map(x => String(x == null ? '' : x).trim()).filter(Boolean);
   function renderToday() {
@@ -926,13 +975,13 @@
     h += '<p class="lede">' + esc(d.nameTheDay || '') + '</p>';
     if (d.weather || S.tts) h += '<div class="row">' + (d.weather ? '<p class="weather">' + esc(d.weather) + '</p>' : '') + (S.tts ? '<button class="link" type="button" data-act="speak">' + (S.speaking ? 'Stop reading' : 'Read it to me') + '</button>' : '') + '</div>';
     const live = S.dayIdx === 0 && !!S.db;
-    if (live) h += '<div>' + checkStrip(true) + '</div>';
+    if (live) h += '<div class="quick">' + checkStrip(true) + '</div>';
     h += renderOne(d);
 
     const items = Array.isArray(d.today) ? d.today : [];
     if (items.length) {
       const ticks = d.ticks || {};
-      h += '<section class="sec" aria-labelledby="tH"><h2 class="h" id="tH">Today</h2><ul class="tlist">' + items.map(it => {
+      h += '<section class="sec" aria-labelledby="tH"><h2 class="h" id="tH">Today</h2><ul class="tlist day">' + items.map(it => {
         const L = it.loopId && S.loops[it.loopId];
         const on = L ? L.status === 'done' : !!ticks[it.id];
         const tickable = it.kind !== 'event' && it.kind !== 'holiday';
@@ -940,13 +989,18 @@
         const sent = live && !on ? todaySent(d, it, LT) : null;
         const canEdit = live && !on && !sent && !(LT && handBack(LT));
         const editing = canEdit && S.itemTell === it.id;
-        return '<li class="trow' + (on ? ' on' : '') + '">' +
+        const W = live ? workoutOf(it) : null; const moved = W ? W.keys.filter(k => ticks[k]).length : 0;
+        const boxes = W && (moved || !on) ? workoutBlock(d, it, W) : '';                                // ticked as a whole: no need for the moves
+        const note = W ? String(it.note || '').replace(MOVES_SAID, '').trim() : it.note;
+        return '<li class="trow' + (on ? ' on' : '') + (boxes && moved < W.keys.length ? ' going' : '') + '">' +
           (tickable ? '<button class="tick" type="button" data-act="tick" data-id="' + esc(it.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc((on ? 'Done: ' : 'Mark done: ') + it.title) + '"></button>' : '<span class="tslot"><i></i></span>') +
-          '<div class="tmain">' + (it.time ? '<div class="ttime">' + esc(it.time) + '</div>' : '') + '<div class="ttitle">' + esc(it.title) + '</div>' + (it.note ? '<div class="tnote">' + esc(it.note) + '</div>' : '') +
-          (sent ? '<div class="tsent">Sent to Claude: ' + esc(sent.text) + ' <button class="link" type="button" data-act="' + sent.act + '" data-id="' + esc(sent.id) + '">Take it back</button></div>' : '') +
-          (editing ? '<div class="linkbox"><input class="hand-in" id="tf-' + esc(it.id) + '" type="text" maxlength="600" placeholder="' + TELL_PH + '" aria-label="' + TELL_PH + '"><button class="btn small primary" type="button" data-act="tellitem" data-id="' + esc(it.id) + '">Send to Claude</button></div>' : '') + '</div>' +
+          '<div class="tmain">' + (it.time ? '<div class="ttime">' + esc(it.time) + '</div>' : '') + '<div class="ttitle">' + esc(it.title) + '</div>' + (note ? '<div class="tnote">' + esc(note) + '</div>' : '') +
+          (canEdit && LT && offersHand(LT) ? '<div class="row thand">' + handButton(LT) + '</div>' : '') +
+          (sent ? '<div class="tsent">' + (sent.text ? 'Sent to Claude: ' + esc(sent.text) : 'Handed to Claude. It comes back with the next edition.') + ' <button class="link" type="button" data-act="' + sent.act + '" data-id="' + esc(sent.id) + '">Take it back</button></div>' : '') +
+          '</div>' +
           (canEdit ? '<button class="tedit" type="button" data-act="telltoday" data-id="' + esc(it.id) + '" aria-expanded="' + editing + '" aria-label="' + esc('Edit and send to Claude: ' + it.title) + '">' + (editing ? 'Close' : 'Edit') + '</button>' : '') +
-          dot(it.area) + '</li>';
+          dot(it.area) + boxes +
+          (editing ? '<div class="linkbox"><input class="hand-in" id="tf-' + esc(it.id) + '" type="text" maxlength="600" placeholder="' + TELL_PH + '" aria-label="' + TELL_PH + '"><button class="btn small primary" type="button" data-act="tellitem" data-id="' + esc(it.id) + '">Send to Claude</button></div>' : '') + '</li>';
       }).join('') + '</ul></section>';
     }
 
@@ -1014,7 +1068,7 @@
     const st = loopSteps(L);
     if (st.length && L.status !== 'done') bits.push(st.filter(x => L.stepTicks && L.stepTicks[x.id]).length + ' of ' + st.length + ' steps');
     const hs = hand(L) ? String(hand(L).status || '') : '';
-    if (hs === 'asked') bits.push('with Claude'); else if (handBack(L)) bits.push('<b>back from Claude</b>'); else if (L.offer && L.status === 'open') bits.push('Claude can take this');
+    if (hs === 'asked') bits.push('with Claude'); else if (handBack(L)) bits.push('<b>back from Claude</b>');
     const tell = !!S.db && canTellLoop(L) && hs !== 'asked' && !handBack(L);
     return '<div class="loop' + (L.status === 'done' ? ' done' : '') + '"><div class="loop-top">' + dot(L.area) +
       '<button class="loop-title" type="button" data-act="toggle" data-id="' + esc(L.id) + '" aria-expanded="' + open + '">' + esc(L.title) + '</button>' +
@@ -1023,7 +1077,7 @@
       (open || L.status === 'unsure' ? (L.why ? '<p class="why">' + esc(L.why) + '</p>' : '') + (L.firstStep && L.status !== 'done' ? '<p class="fs"><b>First step</b>' + esc(L.firstStep) + '</p>' : '') : '') +
       (open && L.status !== 'done' ? stepsBlock(L, true) : '') +
       (open || L.status === 'unsure' || L.status === 'done' ? loopActions(L) + helpBlock(L.id) : '') +
-      (open || hs === 'asked' || handBack(L) ? handBlock(L, !!S.db) : '') +
+      (open || hs === 'asked' || handBack(L) ? handBlock(L, !!S.db) : S.db && offersHand(L) ? '<div class="row">' + handButton(L) + '</div>' : '') +
       (open && L.status === 'open' ? blockerRow(L) : '') + '</div></div>';
   }
 
@@ -1107,15 +1161,6 @@
   /* December 2026: the phone's taps move to a private address, made from the key. The site's half-hourly copy keeps
      taps past the relay's 12 hours, so it needs that address too, as a locked GitHub secret named TAP_ADDRESS, and only
      the owner can add one. So the app shows how, once, until the site's copy shows it has the address. */
-  function tapStep(A) {
-    return '<div class="notice"><p><b>One step on GitHub makes your taps\' address private.</b> Until then they use the old address, which works the same.</p>' +
-      '<ol class="howto"><li>Tap Copy the address.</li><li>Tap Open GitHub, and sign in if it asks.</li><li>Under Name, type TAP_ADDRESS. Under Secret, paste.</li><li>Tap Add secret.</li></ol>' +
-      '<div class="row"><button class="btn small primary" type="button" data-act="tapcopy">Copy the address</button>' +
-      '<a class="btn small" href="https://github.com/Hectrvictorious/the-landing/settings/secrets/actions/new" target="_blank" rel="noopener">Open GitHub</a></div>' +
-      (S.showTap ? '<div class="linkbox"><input type="text" class="link-out" readonly value="' + esc(A.tapAddress()) + '" aria-label="The address"></div><p class="meta">Press and hold it, choose Select all, then Copy.</p>' : '') +
-      '<p class="meta">This note goes away by itself within the hour after the site has it.</p></div>';
-  }
-
   function appBlock() {
     const A = window.LandingApp;
     if (A) {
@@ -1125,8 +1170,7 @@
         '<p>' + (st.linked ? 'Linked. ' + (when ? 'The newest edition here arrived ' + esc(when) + '.' : 'No edition has arrived yet. The next one comes before 9 in the morning.') : 'Not linked yet.') +
         (st.waiting ? ' ' + st.waiting + ' tap' + (st.waiting === 1 ? ' is' : 's are') + ' waiting to go out. They\'re saved here' + (st.err ? '.' : ' and will send by themselves.') : st.linked ? ' Everything you\'ve tapped has been sent.' : '') + '</p>' +
         (st.err ? '<p class="notice bad">' + esc(st.err) + '</p>' : '') +
-        (st.linked && st.address === 'first' && A.tapAddress ? tapStep(A) : '') +
-        '<p class="meta">Your taps are saved on this device first, then sent sealed' + (st.address === 'private' ? ' to a private address' : '') + '. The page in Claude catches up each morning.</p>' +
+        '<p class="meta">Your taps are saved on this device first, then sent sealed. The page in Claude catches up each morning.</p>' +
         '<div class="row"><button class="btn small" type="button" data-act="appsync">Check for updates</button>' +
         (st.linked ? '<button class="btn small quiet" type="button" data-act="appunlink">' + (S.unlinkArm ? 'Tap again to unlink' : 'Unlink this device') + '</button>' : '') + '</div>' +
         (st.linked && A.joinLink ? '<p class="meta">Want this in a different browser on this phone?</p><div class="row">' + chromeHop(A, 'btn small') +
@@ -1158,15 +1202,297 @@
     }).join('') + '</div>' +
       appBlock() +
       '<section class="sec how"><h2 class="h">How this page works</h2><div>' +
-      '<p>Each morning a new edition is written from your notes, your calendar, your personal mail, your recordings, your money and piano pages, and your agents\' headlines. It starts a little after 8 and is ready before 9. It picks one thing you\'ve been putting off and makes the first step small. A second, shorter pass runs after lunch, about 1:15. In between, the top of Today follows the clock.</p>' +
+      '<p>Each morning a new edition is written from your notes, your calendar, your personal mail, your recordings, your money and piano pages, and your agents\' headlines. It starts a little after 8 and is ready before 9. It picks one thing you\'ve been putting off and makes the first step small. A second, shorter pass runs after lunch, about 1:15. In between, the top of Today follows the clock. In the evening it asks how the day went and what tomorrow should start with, and names a bedtime from your ring.</p>' +
       '<p>Every tap here is saved right away and read at the next pass: I did it, Not today, Let it go, the steps and lists you tick, and anything you type or say under Tell The Landing. Nothing here sends email or contacts anyone. Your mail is only read: who wrote, and about what. Nothing in it is opened, moved, answered or deleted.</p>' +
       '<p>Every section ends with Note to Claude. Write whatever crossed your mind while reading it: a question, a correction, an idea. The next pass reads it, acts on it where it can, and answers under that section and at the top of Today.</p>' +
-      '<p>Hand it to Claude does what it says. The next pass does the part Claude can do alone (research, a draft, a comparison, a call sheet) and brings it back here for you to read. Drafts only: nothing gets sent, bought or signed.</p>' +
+      '<p>Hand it to Claude does what it says. The next pass does the part Claude can do alone (research, a draft, a comparison, a call sheet) and brings it back here for you to read. Drafts only: nothing gets sent, bought or signed. The button is on every task you open, and right on the list where Claude has offered to help.</p>' +
       '<p>Edit and send to Claude is on every task, and Edit is on each line of today\'s list. Type what should change, or what you meant. The next pass rewrites the task to match and tells you what it changed.</p>' +
       '<p>One habit at a time lives under Check in, with its one question near the top of Today. You choose it and tie it to something already in your day; the page asks once a day whether it happened; a day with no answer is only a blank. When it runs by itself you call it built, it joins your daily rhythm, and the next one starts.</p>' +
       '<p>Check in is where the page learns you: a few one-tap questions at a time, each saying why it asks. Your answers change what the next editions pick, when they suggest it and how they word it. What the page has taken from you is listed there too, and you can correct any line.</p>' +
       '<p>Add to The Landing, at the top of Check in, is where you make new things yourself: a reminder for the day you pick (on its day it sits at the top of Today), a one-tap check-in of your own, a habit to start now or save for later, or anything else in your own words. Each one shows on the page right away, and the next pass files it where it belongs.</p>' +
       '<p>Only you can open this page.</p></div></section>');
+  }
+
+  /* ---------- Social: one person a day ----------
+     Josh asked on December 23, 2026 for "a daily social tab added with checkoffs similar to the one thing". So the tab
+     has one person for today, in a card that works like the one thing: why now, the first two minutes, words to start
+     from, I did it, Not today. Under it are two more to tick if it's easy, tasks that are about someone, the week in
+     dots, and everyone on the list. Skipping costs nothing: no misses are counted, and someone set down for the day stays
+     away for three days. Nothing here sends anything: Josh changes the words and does the sending.
+
+     The list is meta/social, sealed like the rest of the notes. No name is ever written in this file.
+       circles [{ id, name, day }]        day (0 is Sunday): Josh sees them that day anyway, so they come first then
+       people { <id>: { name, first, circle, order, how text|email|call|person, every (days), about, words [...] to write,
+         asks [...] to ask aloud, birthday 'MM-DD', last (when they were last in touch), rest (left alone until), off,
+         note and noteOn (what to remember, and since when), on (when the line last changed) } }
+       after [...]                        small good things for afterwards
+       plan { date, id, why, firstStep, script, after, steps [{ id, text }] }   today's person in Claude's own words, when
+         the morning run wrote one; without it the page picks and words the card by itself
+     The phone may not write that document, so every tap goes into the day's check-in, checkins/<date>, as plain fields:
+       so_<id> done|later   sop who the day settled on   sos_<id> steps ticked   son_<id> what to remember
+       soe_<id> how often   soh_<id> how   sor_<id> rest until   sox_<id> off the list   soa_<id> someone Josh added
+     soPeople() lays those over the list. The phone keeps two weeks of check-ins, so the page inside Claude moves finished
+     days into the list by itself (soFold). Doing that twice changes nothing. */
+  const SO_EVERY = [[7, 'Every week', 'in about a week'], [14, 'Every two weeks', 'in about two weeks'], [30, 'Every month', 'in about a month'],
+    [60, 'Every two months', 'in about two months'], [90, 'Each season', 'next season']];
+  const SO_HOW = [['text', 'Text'], ['email', 'Email'], ['call', 'Call'], ['person', 'In person']];
+  const SO_CIRCLES = [{ id: 'family', name: 'Family' }, { id: 'friends', name: 'Friends' }, { id: 'others', name: 'Everyone else' }];
+  const SO_FIELD = { e: 'every', h: 'how', r: 'rest', x: 'off' };
+  const SO_DUE = 0.75;   // how far along their own rhythm someone is before they come up (1 is right on time)
+  const SO_BACK = 3;     // days someone stays away after Not today
+  /* The first two minutes, and words for someone who has none of their own on the list. {f} is the first name. */
+  const SO_START = { text: 'Open your messages and find {f}. Two lines is plenty.', email: 'Start an email to {f}. Three lines is plenty.',
+    call: 'Find {f} in your contacts and tap call. A voicemail counts.', person: 'When you see {f}, ask one real question and wait for the answer.' };
+  const SO_WRITE = ['Hi {f}! You crossed my mind today. How are you doing?', 'Hey {f}! What has been good this week?', 'Hi {f}! It has been a while. I would love to hear what is new with you.'];
+  const SO_ASK = ['What has been the best part of your week?', 'What are you looking forward to?', 'What is keeping you busy these days?'];
+  const fMD = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  const soFirst = p => String(p.first || String(p.name || '').split(' ')[0]);
+  /* Side by side with others someone goes by the first name, or the whole one when somebody else has the same. */
+  const soShort = (p, P) => (Object.keys(P).some(id => id !== p.id && soFirst(P[id]) === soFirst(p)) ? String(p.name) : soFirst(p));
+  const soFill = (s, p) => String(s).replace(/\{f\}/g, () => soFirst(p));
+  const soCircles = () => { const c = S.social && Array.isArray(S.social.circles) ? S.social.circles.filter(x => x && x.id && x.name) : []; return c.length ? c : SO_CIRCLES; };
+  const soCircleOf = p => { const c = soCircles(); return c.find(x => x.id === p.circle) || c[c.length - 1]; };
+  const soSort = (a, b) => (Number(a.order) || 999) - (Number(b.order) || 999) || String(a.name).localeCompare(String(b.name));
+  const soSaid = id => String(checkin()['so_' + id] || '');
+  const soRhythm = p => { const r = SO_EVERY.find(x => x[0] === Number(p.every)); return r ? r[1].toLowerCase() : 'every ' + (Number(p.every) || 30) + ' days'; };
+
+  /* Everyone on the list, with every tap since laid on top, oldest first. With a date: only what was tapped before it. */
+  function soPeople(before) {
+    const src = (S.social && S.social.people) || {}, days = Object.assign({}, S.soDays, S.checkins), P = {};
+    Object.keys(src).forEach(id => { if (src[id] && src[id].name) P[id] = Object.assign({}, src[id], { id: id }); });
+    const each = fn => Object.keys(days).sort().forEach(d => {
+      if (before && d >= before) return;
+      Object.keys(days[d]).forEach(k => { const m = /^so([a-z]?)_(.+)$/.exec(k); if (m) fn(d, m[1], m[2], days[d][k]); });
+    });
+    each((d, f, id, v) => {
+      if (f !== 'a' || P[id]) return;
+      try { const a = JSON.parse(v); if (a && a.n) P[id] = { id: id, name: String(a.n), circle: a.c, every: a.e, how: a.h, on: d }; } catch (e) { /* added, then taken back */ }
+    });
+    each((d, f, id, v) => {
+      const p = P[id]; if (!p) return;
+      if (!f) { if (v === 'later') p.passed = d; else if (v === 'done' && !(p.last >= d)) p.last = d; }
+      else if (f === 'n') { if (!(p.noteOn > d)) { p.note = v; p.noteOn = d; } }
+      else if (SO_FIELD[f] && !(p.on > d)) { p[SO_FIELD[f]] = v; p.on = d; }
+    });
+    return P;
+  }
+  /* Days until their birthday, from three days ago (-3) to two weeks ahead (14); null outside that. */
+  function soBday(p, t) {
+    if (!/^\d{2}-\d{2}$/.test(String(p.birthday || ''))) return null;
+    for (let n = -3; n <= 14; n++) {
+      const d = addDays(t, n).slice(5);
+      if (d === p.birthday || (p.birthday === '02-29' && d === '02-28' && addDays(t, n + 1).slice(5) === '03-01')) return n;
+    }
+    return null;
+  }
+  /* Where someone stands on a day: how long it has been (null when nobody knows), whether it is their birthday or it went
+     by in the last three days without a word, whether they will be seen that day anyway, and how soon they should come up. */
+  function soStand(p, t) {
+    const since = validYMD(p.last) ? Math.max(0, dayDiff(t, p.last)) : null, b = soBday(p, t);
+    const bday = b != null && b <= 0 && (since == null || since > -b) ? -b : null;
+    const met = soCircleOf(p).day === asDate(t).getUTCDay();
+    const far = since == null ? 1 : Math.min(2, since / Math.max(1, Number(p.every) || 30));
+    return { p: p, since: since, bday: bday, met: met, score: bday != null ? 100 - bday : far + (met && far >= 0.5 ? 1 : 0) };
+  }
+  /* Today's person and the next few in line. The order comes from what was tapped up to yesterday, so nothing moves while
+     things are being ticked, and the first tap of the day settles who today's person is (sop), whatever a later edition brings. */
+  function soToday() {
+    const t = todayYMD(), was = soPeople(t), all = soPeople(), plan = S.social && S.social.plan;
+    const here = id => !!all[id] && !all[id].off && !(all[id].rest > t);
+    const order = Object.keys(was).filter(id => here(id)).map(id => soStand(was[id], t))
+      .filter(x => x.bday === 0 || !validYMD(x.p.passed) || dayDiff(t, x.p.passed) >= SO_BACK)
+      .sort((a, b) => b.score - a.score || soSort(a.p, b.p));
+    const planned = plan && plan.date === t ? order.find(x => x.p.id === plan.id) : null;
+    const due = (planned ? [planned] : []).concat(order.filter(x => x !== planned && x.score >= SO_DUE));
+    const kept = String(checkin().sop || '');
+    const x = here(kept) ? order.find(y => y.p.id === kept) || soStand(was[kept] || all[kept], t) : due[0] || null;
+    const round = due.slice(0, 6).filter(y => y === x || !soSaid(y.p.id));
+    return { t: t, all: all, here: here, x: x, p: x ? all[x.p.id] : null, plan: planned && x === planned ? plan : null, round: round, at: round.indexOf(x),
+      more: due.filter(y => y !== x && soSaid(y.p.id) !== 'later').slice(0, 2) };
+  }
+  /* The small 1 on the tab: today's person, until someone has been reached or it was Not today. */
+  function soWaits() {
+    if (!S.gotSocial || !S.gotSoDays) return false;
+    const T = soToday();
+    return !!T.x && soSaid(T.x.p.id) !== 'later' && !Object.keys(T.all).some(id => T.all[id].last === T.t);
+  }
+  const soSpan = n => (n < 14 ? n + ' day' + (n === 1 ? '' : 's') : n < 60 ? 'about ' + Math.round(n / 7) + ' weeks' : 'about ' + Math.round(n / 30) + ' months');
+  function soWhy(x) {
+    const f = soFirst(x.p);
+    if (x.bday === 0) return 'It’s ' + f + '’s birthday today.';
+    if (x.bday) return f + '’s birthday was ' + (x.bday === 1 ? 'yesterday' : fWeekday.format(asDate(addDays(todayYMD(), -x.bday)))) + '. A late one still counts.';
+    if (x.met) return 'You may see ' + f + ' today anyway.';
+    return x.since == null ? '' : 'It’s been ' + soSpan(x.since) + '.';
+  }
+  const soHow = (x, p) => (x.met ? 'person' : SO_HOW.some(h => h[0] === p.how) ? p.how : 'text');
+  const soAloud = how => how === 'call' || how === 'person';
+  /* Words to start from: Claude's for today first, or the birthday's, then the person's own, else the page's few. */
+  function soWords(T) {
+    const x = T.x, p = T.p, aloud = soAloud(soHow(x, p)), own = (aloud ? p.asks : p.words), f = soFirst(p);
+    const first = T.plan && T.plan.script ? [T.plan.script] : x.bday === 0 ? ['Happy birthday, ' + f + '! I hope today is a good one.'] : x.bday ? ['A late happy birthday, ' + f + '! I hope it was a good day.'] : [];
+    return first.concat(Array.isArray(own) && own.length ? own : aloud ? SO_ASK : SO_WRITE).map(s => soFill(s, p));
+  }
+  function soWord(T) {
+    const list = soWords(T), fresh = (T.plan && T.plan.script) || T.x.bday != null ? 0 : Math.floor(dayDiff(T.t, '2026-01-05') / 7);
+    return list[(fresh + (S.soWord.id === T.p.id ? S.soWord.n : 0)) % list.length];
+  }
+
+  const soTick = (p, t) => { const on = p.last === t; return '<button class="tick" type="button" data-act="sotick" data-id="' + esc(p.id) + '" aria-pressed="' + on + '" aria-label="' + esc((on ? 'In touch today: ' : 'Mark in touch today: ') + p.name) + '"></button>'; };
+  function soNoteBox(p, pre) {
+    const id = esc(p.id), key = pre + p.id;
+    if (p.note && S.soNote !== key) return '<p class="meta">To remember: ' + esc(p.note) + ' <button class="link inline" type="button" data-act="sonoteopen" data-id="' + esc(key) + '">Change</button></p>';
+    return '<div><label class="meta" for="' + esc(key) + '">Anything to remember for next time?</label><div class="linkbox"><input id="' + esc(key) + '" type="text" maxlength="300" autocomplete="off" value="' + esc(p.note || '') + '" placeholder="The new puppy">' +
+      '<button class="btn small" type="button" data-act="sonote" data-id="' + id + '">Save</button></div></div>';
+  }
+  function soSteps(p, plan) {
+    const st = (plan && Array.isArray(plan.steps) ? plan.steps : []).filter(s => s && s.id && s.text).slice(0, 6); if (!st.length) return '';
+    const tk = String(checkin()['sos_' + p.id] || '').split(','), n = st.filter(s => tk.indexOf(String(s.id)) >= 0).length;
+    return '<div><div class="steps-h">Step by step · ' + n + ' of ' + st.length + '</div><ul class="steps">' + st.map(s => {
+      const on = tk.indexOf(String(s.id)) >= 0;
+      return '<li class="' + (on ? 'on' : '') + '"><button class="tick" type="button" data-act="sostep" data-id="' + esc(p.id) + '" data-val="' + esc(s.id) + '" aria-pressed="' + on + '" aria-label="' + esc((on ? 'Done: ' : 'Mark done: ') + s.text) + '"></button><span>' + esc(s.text) + '</span></li>';
+    }).join('') + '</ul></div>';
+  }
+  /* Today's person. The class "one" gives it the one thing's shape; its colour is the tab's own. */
+  function soCard(T) {
+    const card = (kind, icon, hue, eyebrow, title) => '<section class="one so' + kind + '" aria-label="Today’s person"><div class="eyebrow">' + tile(icon, hue) + eyebrow + '</div><h2>' + esc(title) + '</h2>';
+    if (!T.x) return card(' set', 'people', 'teal', 'Today', 'Nobody is waiting on you') + '<p class="why">You’ve been in touch with everyone lately. If someone comes to mind, their box is below.</p></section>';
+    const x = T.x, p = T.p, id = esc(p.id), f = esc(soFirst(p)), plan = T.plan, how = soHow(x, p), aloud = soAloud(how);
+    const L = openLoops().find(l => l.person === p.id);
+    const swap = T.round.some(y => y !== x) ? '<button class="link" type="button" data-act="soswap">' + (T.at > 0 && T.at === T.round.length - 1 ? 'Back to the first one' : 'Show me someone else') + '</button>' : '';
+    if (p.last === T.t) {
+      const next = (SO_EVERY.find(r => r[0] === Number(p.every)) || [])[2] || 'in about ' + (Number(p.every) || 30) + ' days';
+      return card(' landed', 'check', 'green', 'In touch today', p.name) + '<p class="why">That counts. ' + f + ' comes back around ' + next + '.</p>' +
+        (L ? '<div class="soft">Also on your list: ' + esc(L.title) + '<div class="row"><button class="btn small" type="button" data-act="done" data-id="' + esc(L.id) + '">That’s done too</button></div></div>' : '') +
+        soNoteBox(p, 'soK-') + (soSaid(p.id) === 'done' ? '<div class="row"><button class="link" type="button" data-act="soundo" data-id="' + id + '">Undo</button></div>' : '') + '</section>';
+    }
+    if (soSaid(p.id) === 'later') {
+      return card(' set', 'pause', 'slate', 'Set down for today', p.name) + '<p class="why">Fine. ' + f + ' comes back around in a few days.</p>' +
+        '<div class="row"><button class="link" type="button" data-act="soundo" data-id="' + id + '">Pick it back up</button>' + swap + '</div></section>';
+    }
+    const other = Object.keys(T.all).filter(k => T.all[k].last === T.t).map(k => soShort(T.all[k], T.all))[0];
+    const why = plan && plan.why ? String(plan.why) : [soWhy(x), p.about].filter(Boolean).join(' ');
+    const after = (plan && plan.after) || (S.social && Array.isArray(S.social.after) && S.social.after.length ? S.social.after[Math.abs(dayDiff(T.t, '2026-01-05')) % S.social.after.length] : '');
+    const share = !!(window.LandingApp && navigator.share);
+    return card('', 'people', 'teal', T.at > 0 ? 'Someone else · ' + (T.at + 1) + ' of ' + T.round.length : 'Today’s person', p.name) +
+      (why ? '<p class="why">' + esc(why) + '</p>' : '') + (p.note ? soNoteBox(p, 'soK-') : '') +
+      (L ? '<p class="soft">Already on your list: ' + esc(L.title) + '. One message can cover both.</p>' : '') +
+      '<div class="first"><span class="lab">First two minutes</span><p>' + esc(plan && plan.firstStep ? plan.firstStep : soFill(SO_START[how], p)) + '</p></div>' +
+      soSteps(p, plan) +
+      '<div class="so-say"><span class="lab">' + (aloud ? 'Something to ask' : 'Words to start from') + '</span><p>' + esc(soWord(T)) + '</p>' +
+      (aloud ? '' : '<p class="meta">Change anything. You send it yourself.</p>') + '<div class="row">' +
+      (aloud ? '' : share ? '<button class="btn small" type="button" data-act="soshare">Start a message</button><button class="link" type="button" data-act="socopy">Copy</button>' : '<button class="btn small" type="button" data-act="socopy">Copy the words</button>') +
+      (soWords(T).length > 1 ? '<button class="link" type="button" data-act="sowords">Other words</button>' : '') + '</div></div>' +
+      (other ? '<p class="soft">You’ve already been in touch with ' + esc(other) + ' today, so this one is extra.</p>' : checkin().energy === 'low' ? '<p class="soft">Low-energy day. One line counts.</p>' : '') +
+      '<div class="row"><button class="btn small primary" type="button" data-act="sodid" data-id="' + id + '">I did it</button><button class="btn small" type="button" data-act="solater" data-id="' + id + '">Not today</button>' + swap + '</div>' + (after ? '<p class="meta">Then: ' + esc(after) + '</p>' : '') +
+      '<p class="meta">' + esc([SO_HOW.find(h => h[0] === how)[1], soCircleOf(p).name, soRhythm(p)].join(' · ')) + '</p></section>';
+  }
+  function soMore(T) {
+    if (!T.more.length) return '';
+    return '<section class="sec" aria-labelledby="soM"><h2 class="h" id="soM">Also, if it’s easy</h2><ul class="tlist">' + T.more.map(x => {
+      const p = T.all[x.p.id], line = p.last === T.t ? 'In touch today.' : soWhy(x) || p.about;
+      return '<li class="trow' + (p.last === T.t ? ' on' : '') + '">' + soTick(p, T.t) + '<div class="tmain"><button class="ttitle so-go" type="button" data-act="sopick" data-id="' + esc(p.id) + '" aria-label="' + esc('Show the words for ' + p.name) + '">' + esc(p.name) + '</button>' + (line ? '<div class="tnote">' + esc(line) + '</div>' : '') + '</div></li>';
+    }).join('') + '</ul></section>';
+  }
+  /* Tasks that are about someone: a loop the run gave a person. The same rows as in Loops, so one tap finishes both. */
+  function soLoops() {
+    const list = openLoops().filter(L => L.person && !isSnoozed(L)).sort(byDue);
+    return list.length ? '<section class="sec" aria-labelledby="soL"><h2 class="h" id="soL">Already on your list · ' + list.length + '</h2><p class="meta">Tasks from Loops that are about someone. One tap finishes them in both places.</p><div class="group">' + list.map(loopRow).join('') + '</div></section>' : '';
+  }
+  /* This week in seven dots. A day without one is only a gap, and nothing counts them. */
+  function soWeek(T) {
+    const mon = mondayOf(T.t), days = Object.assign({}, S.soDays, S.checkins), ids = Object.keys(T.all).filter(id => !T.all[id].off || T.all[id].last >= mon);
+    const seen = [];
+    const dots = [0, 1, 2, 3, 4, 5, 6].map(n => {
+      const d = addDays(mon, n), met = ids.filter(id => T.all[id].last === d || (days[d] || {})['so_' + id] === 'done'), who = met.map(id => soShort(T.all[id], T.all));
+      met.forEach(id => { if (seen.indexOf(id) < 0) seen.push(id); });
+      return '<span class="so-d' + (d === T.t ? ' tod' : '') + '" role="img" aria-label="' + esc(fWeekday.format(asDate(d)) + ': ' + (who.join(', ') || (d > T.t ? 'still to come' : 'nobody marked'))) + '"><b>' + fDow.format(asDate(d)).slice(0, 1) + '</b><i class="' + (who.length ? 'on' : d > T.t ? 'na' : '') + '"></i></span>';
+    }).join('');
+    const names = seen.map(id => soShort(T.all[id], T.all));
+    const and = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+    const soon = ids.map(id => ({ p: T.all[id], n: soBday(T.all[id], T.t) })).filter(b => T.here(b.p.id) && b.n > 0).sort((a, b) => a.n - b.n);
+    return '<section class="sec" aria-labelledby="soW"><h2 class="h" id="soW">This week' + (names.length ? ' · ' + names.length : '') + '</h2><div class="so-week">' + dots + '</div>' +
+      '<p>' + (names.length ? 'You’ve been in touch with ' + esc(and) + '.' : 'Nobody marked yet this week. One is plenty.') + '</p>' +
+      soon.slice(0, 3).map(b => '<p class="meta">' + esc(soShort(b.p, T.all)) + '’s birthday is ' + (b.n === 1 ? 'tomorrow' : 'on ' + esc(fLong.format(asDate(addDays(T.t, b.n))))) + '.</p>').join('') + '</section>';
+  }
+  function soRow(p, t) {
+    const open = S.soWho === p.id, n = validYMD(p.last) ? dayDiff(t, p.last) : null;
+    const last = n == null ? 'Not marked yet' : n <= 0 ? 'In touch today' : n === 1 ? 'Yesterday' : n < 7 ? fWeekday.format(asDate(p.last)) : fMD.format(asDate(p.last));
+    const seg = (label, list, act, cur) => '<div class="seg"><span class="meta">' + label + '</span><div class="chips">' + list.map(o =>
+      '<button class="chip" type="button" data-act="' + act + '" data-id="' + esc(p.id) + '" data-val="' + o[0] + '" aria-pressed="' + (String(cur) === String(o[0])) + '">' + o[1] + '</button>').join('') + '</div></div>';
+    return '<div class="so-p">' + soTick(p, t) + '<button class="so-n" type="button" data-act="soperson" data-id="' + esc(p.id) + '" aria-expanded="' + open + '"><b>' + esc(p.name) + '</b><span class="meta">' + esc(last + ' · ' + soRhythm(p)) + '</span></button></div>' +
+      (open ? '<div class="so-b">' + (p.about ? '<p>' + esc(p.about) + '</p>' : '') + '<div class="row"><button class="btn small" type="button" data-act="sopick" data-id="' + esc(p.id) + '">Reach out today</button></div>' + soNoteBox(p, 'soP-') +
+        seg('How often?', SO_EVERY, 'soevery', p.every) + seg('How?', SO_HOW, 'sohow', p.how) +
+        '<div class="row"><button class="link" type="button" data-act="sorest" data-id="' + esc(p.id) + '">Rest for a month</button><button class="link" type="button" data-act="sooff" data-id="' + esc(p.id) + '">Take off the list</button></div></div>' : '');
+  }
+  /* Everyone, folded by circle, so the list is there to look something up and never a wall of names. */
+  function soList(T) {
+    const people = Object.keys(T.all).map(id => T.all[id]).sort(soSort), here = people.filter(p => T.here(p.id)), away = people.filter(p => !T.here(p.id));
+    const fold = (id, name, list, rows) => {
+      if (!list.length) return ''; const open = !!S.soOpen[id];
+      return '<div class="so-c"><button class="so-h" type="button" data-act="soopen" data-id="' + esc(id) + '" aria-expanded="' + open + '"><b>' + esc(name) + '</b><span class="hn">' + list.length + '</span><span class="meta">' + esc(list.map(p => soShort(p, T.all)).join(', ')) + '</span></button>' + (open ? rows(list) : '') + '</div>';
+    };
+    return '<section class="sec" aria-labelledby="soP"><h2 class="h" id="soP">Your people' + (here.length ? ' · ' + here.length : '') + '</h2><div>' +
+      soCircles().map(c => fold(c.id, c.name, here.filter(p => soCircleOf(p) === c), list => list.map(p => soRow(p, T.t)).join(''))).join('') +
+      fold('away', 'Not right now', away, list => list.map(p => '<div class="mrow"><span><span class="mt">' + esc(p.name) + '</span> <span class="meta">' + (p.off ? 'Off the list' : 'Resting until ' + esc(fMD.format(asDate(p.rest)))) + '</span></span><button class="link" type="button" data-act="soback" data-id="' + esc(p.id) + '">Bring back</button></div>').join('')) + '</div>' +
+      (S.soAdd ? soForm() : '<div class="row"><button class="btn small" type="button" data-act="soaddopen">Add someone</button></div>') +
+      (here.length ? '<p class="meta">The page picks by itself: birthdays first, then whoever it has been longest with, for how often you like to be in touch.</p>' : '') + '</section>';
+  }
+  function soForm() {
+    const A = S.soAdd, seg = (label, k, list, cur) => '<div class="seg"><span class="meta">' + label + '</span><div class="chips">' + list.map(o => chip('soaddset', k + ':' + o[0], o[1], String(cur) === String(o[0]))).join('') + '</div></div>';
+    return '<div class="card addf"><div><label for="soName">Who?</label><div class="linkbox"><input id="soName" type="text" maxlength="60" autocomplete="off" placeholder="A first name is enough"><button class="btn small primary" type="button" data-act="soadd">Add</button></div></div>' +
+      seg('Where do they belong?', 'c', soCircles().map(c => [c.id, c.name]), A.c) + seg('How often?', 'e', SO_EVERY, A.e) + seg('How?', 'h', SO_HOW, A.h) +
+      '<div class="row"><button class="link" type="button" data-act="soaddopen">Never mind</button></div></div>';
+  }
+  function renderSocial() {
+    const el = $('view-social'), note = stateNotice();
+    if (!S.gotSocial || !S.gotSoDays) { paint(el, note || '<p class="skeleton">Reaching your notes…</p>'); return; }
+    const T = soToday();
+    if (!Object.keys(T.all).length) {
+      paint(el, note + '<section class="sec" aria-labelledby="soP"><h2 class="h" id="soP">Your people</h2><p>' + (window.LandingApp ? 'Your list hasn’t reached this phone yet. It comes with an edition, ' + nextPassText() + '.' : 'Nobody is on the list yet.') + ' You can start it with one name.</p>' +
+        (S.soAdd ? soForm() : '<div class="row"><button class="btn small" type="button" data-act="soaddopen">Add someone</button></div>') + '</section>');
+      return;
+    }
+    paint(el, note + soCard(T) + soMore(T) + soLoops() + soWeek(T) + soList(T));
+  }
+
+  /* Every tap here is a field in today's check-in, and it also settles who today's person is. */
+  function soTap(patch) {
+    if (!S.db) return;
+    const t = todayYMD(), T = soToday();
+    if (!S.checkins[t] && S.soDays[t]) S.checkins[t] = S.soDays[t];
+    setCheckin(Object.assign(T.x ? { sop: T.x.p.id } : {}, patch));
+  }
+  function soMark(id, v) {
+    const was = soSaid(id); if (!soPeople()[id] || !S.db) return;
+    soTap({ ['so_' + id]: v });
+    toast(v === 'later' ? 'Set down for today.' : /count/i.test(String((S.asks['a-wins'] || {}).answer || '')) ? 'Done. That makes ' + soCount() + ' this week.' : 'Done. That counts.', () => soTap({ ['so_' + id]: was }));
+  }
+  function soCount() {
+    const mon = mondayOf(todayYMD()), P = soPeople(), n = Object.keys(P).filter(id => P[id].last >= mon).length;
+    return n + (n === 1 ? ' person' : ' people');
+  }
+  function soCopy(text) {
+    const no = () => toast('Couldn’t copy from here. Press and hold the words instead.');
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { no(); return; }
+    navigator.clipboard.writeText(text).then(() => toast('Copied. Change what you like, then send it yourself.')).catch(no);
+  }
+  /* Inside Claude only: finished days go into the list, so it still knows once a day's check-in is gone from the phone. A
+     day is finished the day after next, when the last of the phone's taps are in. Only what differs is written, each
+     person by themselves, so the morning run's own changes to the list stay. */
+  let soTimer = 0, soSaved = '';
+  function soFoldSoon() { if (window.LandingApp) return; clearTimeout(soTimer); soTimer = setTimeout(soFold, 1500); }
+  function soFold() {
+    if (window.LandingApp || !S.db || !S.gotSocial || !S.gotSoDays) return;
+    const had = (S.social && S.social.people) || {}, now = soPeople(addDays(todayYMD(), -1)), people = {};
+    Object.keys(now).forEach(id => {
+      const p = now[id], was = had[id] || {}, ch = {};
+      (had[id] ? [] : ['name', 'circle']).concat(['every', 'how', 'last', 'rest', 'off', 'note', 'noteOn', 'on']).forEach(k => { if (p[k] !== undefined && p[k] !== was[k]) ch[k] = p[k]; });
+      if (Object.keys(ch).length) people[id] = ch;
+    });
+    const sig = JSON.stringify(people); if (sig === '{}' || sig === soSaved) return;
+    soSaved = sig;
+    const ref = S.db.doc('meta/social'), doc = { people: people, updatedAt: new Date().toISOString(), by: 'page' };
+    wq('meta/social', async () => { if (S.social || (await ref.get()).exists) await ref.update(doc); else await ref.set(doc); }).catch(() => { soSaved = ''; });
   }
 
   /* ---------- Check in: where the page learns him, one tap at a time ---------- */
@@ -1304,6 +1630,34 @@
     if (v.length < 3) return null;
     const lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
     return { lo: lo, hi: hi, gap: hi - lo };
+  }
+  /* ---------- tonight's bedtime ----------
+     One line on the evening card (December 23, 2026; the last idea open from the December 16 look at how Apple, Google and
+     Samsung judge sleep: Samsung suggests a bedtime from the last few nights). It is his own usual: the middle of when he
+     settled down over the last fourteen nights, once there are five (where the ring's night was corrected for falling
+     asleep, that is before the minutes it took). A steady bedtime is the point, so it is never later than his usual, and
+     earlier by 45 minutes at most:
+     - half an hour, when the last three nights ran half an hour or more short of his usual;
+     - or as much as it takes to have 7 hours before he usually wakes (the American sleep societies ask adults for 7 or more).
+     It is shown from 7 PM until half an hour past the time it names, and saved nowhere. An idea, never advice. */
+  const BED_SOONEST = 45, SLEEP_LEAST = 420, FALL_USUAL = 15;
+  function bedtimeTonight(days) {
+    const t = todayYMD(), nights = [], lately = [];
+    for (let i = 0; i < 14; i++) { const x = days[addDays(t, -i)]; if (hasNight(x) && isNum(x.sleepEnd)) { nights.push(x); if (i < 3) lately.push(x.slept); } }
+    if (nights.length < USUAL_DAYS) return null;
+    const mid = f => midOf(nights.map(f)), falls = nights.filter(x => isNum(x.fall)).map(x => x.fall);
+    const usual = mid(x => x.sleepStart - (isNum(x.fall) ? x.fall : 0));                                  // minutes from midnight; an evening is negative
+    const enough = mid(x => x.sleepEnd) - SLEEP_LEAST - mid(x => (isNum(x.awake) ? x.awake : 0)) - (falls.length ? midOf(falls) : FALL_USUAL);
+    const short = lately.length > 1 && mid(x => x.slept) - avgOf(lately) >= 30;
+    const quarter = m => Math.floor(m / 15) * 15, sooner = quarter(Math.min(BED_SOONEST, Math.max(short ? 30 : 0, usual - enough)));
+    return { at: quarter(usual) - sooner, sooner: sooner, short: short };
+  }
+  function bedtimeLine() {
+    const b = bedtimeTonight(ringDays()); if (!b) return '';
+    const now = clockNow() * 60 - 1440;                                       // minutes from tonight's midnight, like a night's start
+    if (now < -300 || now > b.at + 30) return '';
+    return '<p class="bedline"><b>Lights out by about ' + (b.at === 0 ? 'midnight' : esc(minuteClock(b.at))) + '.</b> ' + (!b.sooner ? 'That\'s your usual, and steady is what helps.'
+      : (b.sooner === 30 ? 'Half an hour' : b.sooner + ' minutes') + ' before your usual, ' + (b.short ? 'because the last few nights ran short.' : 'to give you 7 hours.')) + '</p>';
   }
   /* this phone's newest of today and yesterday with numbers in it, for Life's short version */
   function ringHere() {
@@ -1585,17 +1939,28 @@
       return (b.weight || 0) - (a.weight || 0) || String(a.title).localeCompare(String(b.title));
     }).slice(0, 3);
   }
+  const RATING = { id: 'rating', label: 'How did today go?', options: [{ v: 'hard', t: 'Hard' }, { v: 'mixed', t: 'Mixed' }, { v: 'good', t: 'Good' }] };
+  /* tomorrow's one thing: his pick so far (loopId '' when he left it to The Landing), and the buttons to pick from */
+  const nextPick = () => (S.next && S.next.forDate === addDays(todayYMD(), 1) ? S.next : null);
+  function pickButtons() {
+    const nx = nextPick(), L = nx && nx.loopId ? S.loops[nx.loopId] : null, cands = pickCandidates();
+    if (L && !cands.some(x => x.id === L.id)) cands.unshift(L);
+    return cands.map(x => '<button class="btn small wide" type="button" data-act="picknext" data-id="' + esc(x.id) + '" aria-pressed="' + (L && L.id === x.id ? 'true' : 'false') + '">' + esc(x.title) + '</button>').join('') +
+      '<button class="btn small wide quiet" type="button" data-act="picknext" data-id="" aria-pressed="' + (L ? 'false' : 'true') + '">The Landing picks</button>';
+  }
   function closeBlock() {
-    const c = checkin(); const tom = addDays(todayYMD(), 1);
-    const nx = S.next && S.next.forDate === tom && S.next.loopId && S.loops[S.next.loopId] ? S.next : null;
-    const cands = pickCandidates();
-    if (nx && !cands.some(L => L.id === nx.loopId)) cands.unshift(S.loops[nx.loopId]);
-    const R = [['hard', 'Hard'], ['mixed', 'Mixed'], ['good', 'Good']];
-    return '<section class="sec" aria-labelledby="ciC"><h2 class="h" id="ciC">Close the day</h2><div class="card">' +
-      '<div class="seg"><span class="lab">How did today go?</span><div class="row">' + R.map(r => '<button class="btn small" type="button" data-act="check" data-id="rating" data-val="' + r[0] + '" aria-pressed="' + (c.rating === r[0] ? 'true' : 'false') + '">' + r[1] + '</button>').join('') + '</div></div>' +
-      '<div class="seg"><span class="lab">Tomorrow\'s one thing</span><p class="meta">Pick it tonight and the morning page builds around it. Or leave the choice to The Landing.</p>' +
-      cands.map(L => '<button class="btn small wide" type="button" data-act="picknext" data-id="' + esc(L.id) + '" aria-pressed="' + (nx && nx.loopId === L.id ? 'true' : 'false') + '">' + esc(L.title) + '</button>').join('') +
-      '<button class="btn small wide quiet" type="button" data-act="picknext" data-id="" aria-pressed="' + (nx ? 'false' : 'true') + '">The Landing picks</button></div></div></section>';
+    return '<section class="sec" aria-labelledby="ciC"><h2 class="h" id="ciC">Close the day</h2><div class="card">' + checkRow(RATING, checkin().rating) +
+      '<div class="seg"><span class="lab">Tomorrow\'s one thing</span><p class="meta">Pick it tonight and the morning page builds around it. Or leave the choice to The Landing.</p>' + pickButtons() + '</div></div></section>';
+  }
+  /* The same two questions right on the evening card at the top of Today, the second once the first is answered. Until
+     December 23, 2026 the card had a Close the day button that opened the top of Check in, a long way above them. */
+  function closeHere() {
+    const r = RATING.options.find(x => x.v === checkin().rating), nx = nextPick(), L = nx && nx.loopId ? S.loops[nx.loopId] : null;
+    if (!r) return checkRow(RATING, '');
+    const line = (k, v, act) => '<p class="meta">' + k + ': <b>' + esc(v) + '</b> · <button class="link inline" type="button" ' + act + '>change</button></p>';
+    return line('Today', r.t, 'data-act="check" data-id="rating" data-val="" aria-label="Change how today went"') +
+      (nx && (L || !nx.loopId) && !S.pickAgain ? line('Tomorrow\'s one thing', L ? L.title : 'The Landing picks', 'data-act="pickagain" aria-label="Change tomorrow\'s one thing"')
+        : '<div class="seg"><span class="lab">Tomorrow\'s one thing?</span>' + pickButtons() + '</div>');
   }
 
   /* The last seven days of the daily rhythm, from the ticks on each day's edition. */
@@ -1871,12 +2236,6 @@
       S.linkMiss = true; schedule();
     },
     appcopy() { if (window.LandingApp && window.LandingApp.joinLink) copyLink(window.LandingApp.joinLink()); },
-    tapcopy() {
-      const t = window.LandingApp && window.LandingApp.tapAddress ? window.LandingApp.tapAddress() : ''; if (!t) return;
-      const shown = () => { S.showTap = true; schedule(); toast('Couldn\'t copy from here. The address is shown below instead.'); };
-      if (!navigator.clipboard || !navigator.clipboard.writeText) { shown(); return; }
-      navigator.clipboard.writeText(t).then(() => toast('Copied. Paste it into GitHub as the secret.')).catch(shown);
-    },
     appstay() { try { localStorage.setItem('tl.stay', '1'); } catch (e) { /* it will ask again next time */ } schedule(); },
     copylink() { const app = S.appInfo || {}; const url = safeAppUrl(app.url); if (url && /^[A-Za-z0-9_-]{43}$/.test(String(app.key || ''))) copyLink(url + '#join=' + app.key); },
     appsync() { if (window.LandingApp) { toast('Checking…'); window.LandingApp.sync().then(() => { toast('Up to date.'); schedule(); }); } },
@@ -1892,7 +2251,14 @@
       S.scriptOpen = false;
       setCheckin({ swappedTo: next ? altKey(ch.alts[next - 1]) : '', swappedAt: new Date().toISOString() });
     },
-    handoff(id) { if (patchHand(id, { status: 'asked', askedAt: new Date().toISOString(), changes: '' })) toast('Handed to Claude. It comes back with the next edition.'); },
+    handoff(id) {
+      /* words already typed in this task's box, or in its line's box on today's list, go along as his note */
+      const it = S.view === 'today' && S.itemTell ? ((latest() || {}).today || []).find(x => x.id === S.itemTell && x.loopId === id) : null;
+      const box = S.handTell[id] ? $('hf-' + S.view + '-' + id) : it ? $('tf-' + it.id) : null; const note = box ? box.value.trim().slice(0, 600) : '';
+      if (patchHand(id, Object.assign({ status: 'asked', askedAt: new Date().toISOString(), changes: '' }, note ? { note: note } : {}))) {
+        delete S.handTell[id]; if (it) S.itemTell = ''; toast('Handed to Claude. It comes back with the next edition.');
+      }
+    },
     handback(id) { if (patchHand(id, { status: 'cancelled', cancelledAt: new Date().toISOString() })) { delete S.handNote[id]; toast('Taken back. It\'s yours again.'); } },
     handnoteopen(id) { S.handNote[id] = true; schedule(); },
     handnote(id, btn) { if (patchHand(id, { note: fieldText(btn) })) { delete S.handNote[id]; toast('Note saved.'); } },
@@ -2155,6 +2521,14 @@
       tickDay(d, itemId, was ? false : new Date().toISOString());
       const B = building(); if (!was && B && B.rhythmId === itemId && d.date === todayYMD() && hSay(B, d.date) !== 'yes') habitDay(B, d.date, 'yes');
     },
+    wmove(itemId, b) {
+      const d = latest(); const k = (b && b.dataset.val) || ''; if (!d || !S.db || S.dayIdx !== 0) return;
+      const W = workoutOf((d.today || []).find(x => x.id === itemId)); if (!W || W.keys.indexOf(k) < 0) return;
+      const tk = d.ticks || {}; const on = !tk[k];
+      tickDay(d, k, on ? new Date().toISOString() : false);
+      /* one move counts, and none left takes it back */
+      if (on ? !tk[itemId] : tk[itemId] && !W.keys.some(x => x !== k && tk[x])) ACT.tick(itemId);
+    },
     wtick(itemId) {
       if (!S.db || !S.weekId) return;
       const wid = S.weekId; const items = weekItems(); if (!items.some(x => x.id === itemId)) return;
@@ -2169,6 +2543,7 @@
       const v = checkin()[key] === val ? '' : val;
       setCheckin({ [key]: v, [key + 'At']: new Date().toISOString() });
     },
+    checkskip() { S.cSkip = todayYMD(); try { localStorage.setItem('tl.cskip', S.cSkip); } catch (e) { /* it asks again the next time the page opens */ } schedule(); },
     answer(value) {
       const d = day(); if (!d || !d.question || !S.db) return;
       const nd = Object.assign({}, d, { question: Object.assign({}, d.question, { answered: value, answeredAt: new Date().toISOString() }) });
@@ -2235,8 +2610,10 @@
       if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('Copied.')).catch(() => toast('Couldn\'t copy from here.'));
       else toast('Couldn\'t copy from here.');
     },
+    pickagain() { S.pickAgain = true; schedule(); },
     picknext(id) {
       if (!S.db) return;
+      S.pickAgain = false;
       const L = id ? S.loops[id] : null;
       const doc = { loopId: L ? L.id : '', title: L ? L.title : '', forDate: addDays(todayYMD(), 1), pickedAt: new Date().toISOString(), by: 'page' };
       const old = S.next; S.next = doc; schedule();
@@ -2278,6 +2655,47 @@
       const doc = { title: title, area: $('newArea').value, status: 'open', why: '', firstStep: '', minutes: null, due: '', kind: 'task', weight: 3, source: 'added by you', since: todayYMD(), offered: 0, lastOffered: '', snoozeUntil: '', doneAt: '', updatedAt: now, by: 'page' };
       S.loops[id] = Object.assign({ id: id }, doc); t.value = ''; schedule();
       wq('loops/' + id, () => S.db.doc('loops/' + id).set(doc)).then(() => toast('Added. The next edition gives it a first step.')).catch(e => { delete S.loops[id]; schedule(); saveFail(e); });
+    },
+    /* ----- Social ----- */
+    sodid(id) { soMark(id, 'done'); },
+    solater(id) { soMark(id, 'later'); },
+    soundo(id) { soTap({ ['so_' + id]: '' }); },
+    sotick(id) { if (soSaid(id) === 'done') soTap({ ['so_' + id]: '' }); else soMark(id, 'done'); },
+    soswap() { const T = soToday(), n = T.round[(T.at + 1) % T.round.length]; if (n && n !== T.x) soTap({ sop: n.p.id }); },
+    sopick(id) { if (!soPeople()[id]) return; soTap({ sop: id }); window.scrollTo(0, 0); },
+    sowords() { const T = soToday(); if (!T.x) return; S.soWord = { id: T.p.id, n: (S.soWord.id === T.p.id ? S.soWord.n : 0) + 1 }; schedule(); },
+    socopy() { const T = soToday(); if (!T.x) return; soCopy(soWord(T)); soTap({}); },
+    /* The phone's own share list, with these words in it. Josh picks the app and the person, changes the words, and sends. */
+    soshare() {
+      const T = soToday(); if (!T.x) return; const text = soWord(T);
+      navigator.share({ text: text }).catch(e => { if (!e || e.name !== 'AbortError') soCopy(text); }); soTap({});
+    },
+    sostep(id, b) {
+      const sid = (b && b.dataset.val) || ''; if (!sid) return; const was = String(checkin()['sos_' + id] || '').split(',').filter(Boolean);
+      soTap({ ['sos_' + id]: (was.indexOf(sid) >= 0 ? was.filter(x => x !== sid) : was.concat(sid)).join(',') });
+    },
+    sonoteopen(key) { S.soNote = key; schedule(); focusField(key); },
+    sonote(id, btn) {
+      const p = soPeople()[id]; if (!p) return; const v = fieldText(btn).slice(0, 300);
+      if (!v && !p.note) { toast('Write it first.'); return; }
+      const box = btn.closest('.linkbox').querySelector('input'); box.value = ''; S.soNote = '';
+      soTap({ ['son_' + id]: v }); toast(v ? 'Kept. You’ll see it next time.' : 'Cleared.');
+    },
+    soopen(id) { S.soOpen[id] = !S.soOpen[id]; schedule(); },
+    soperson(id) { S.soWho = S.soWho === id ? '' : id; S.soNote = ''; schedule(); },
+    soevery(id, b) { const n = Number(b && b.dataset.val); if (SO_EVERY.some(x => x[0] === n)) soTap({ ['soe_' + id]: n }); },
+    sohow(id, b) { const v = (b && b.dataset.val) || ''; if (SO_HOW.some(x => x[0] === v)) soTap({ ['soh_' + id]: v }); },
+    sorest(id) { soTap({ ['sor_' + id]: addDays(todayYMD(), 30) }); S.soOpen.away = true; toast('Resting for a month.', () => soTap({ ['sor_' + id]: '' })); },
+    sooff(id) { soTap({ ['sox_' + id]: 'yes' }); S.soOpen.away = true; toast('Off the list. Nothing about them is lost.', () => soTap({ ['sox_' + id]: '' })); },
+    soback(id) { soTap({ ['sor_' + id]: '', ['sox_' + id]: '' }); toast('Back on the list.'); },
+    soaddopen() { S.soAdd = S.soAdd ? null : { c: soCircles()[0].id, e: 30, h: 'text' }; schedule(); if (S.soAdd) focusField('soName'); },
+    soaddset(v) { const m = /^([ceh]):(.+)$/.exec(v); if (!m || !S.soAdd) return; S.soAdd[m[1]] = m[1] === 'e' ? Number(m[2]) : m[2]; schedule(); },
+    soadd(x, btn) {
+      const name = fieldText(btn).replace(/\s+/g, ' ').slice(0, 60), A = S.soAdd; if (!A || !S.db) return;
+      if (!name) { toast('Write a name first.'); focusField('soName'); return; }
+      const id = (name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'person') + '-' + Math.random().toString(36).slice(2, 6);
+      btn.closest('.linkbox').querySelector('input').value = ''; S.soAdd = null; S.soOpen[A.c] = true;
+      soTap({ ['soa_' + id]: JSON.stringify({ n: name, c: A.c, e: A.e, h: A.h }) }); toast(name + ' is on your list.', () => soTap({ ['soa_' + id]: '' }));
     },
     help(id) { startHelp(id); },
     hidehelp(id) { delete S.help[id]; schedule(); },
@@ -2594,6 +3012,11 @@
     db.doc('meta/config').onSnapshot(s => { S.config = (s.exists && s.data()) || {}; schedule(); }, () => {});
     db.doc('meta/next').onSnapshot(s => { S.next = s.exists ? s.data() : null; schedule(); }, () => {});
     db.doc('meta/prefs').onSnapshot(s => { S.prefs = (s.exists && s.data()) || {}; schedule(); }, () => {});
+    /* Social: the list, and two months of check-ins, which hold every tap made there. Only an answer from the notes themselves
+       counts as arrived, never an older copy kept by the browser, because the page writes back what it works out from them. */
+    const sure = s => !(s.metadata && s.metadata.fromCache);
+    db.doc('meta/social').onSnapshot(s => { S.social = (s.exists && s.data()) || null; if (sure(s)) S.gotSocial = true; schedule(); soFoldSoon(); }, () => {});
+    db.collection('checkins').orderBy('date', 'desc').limit(60).onSnapshot(snap => { const m = {}; rows(snap).forEach(x => { if (validYMD(x.date)) m[x.date] = x; }); S.soDays = m; if (sure(snap)) S.gotSoDays = true; schedule(); soFoldSoon(); }, () => {});
     db.doc('meta/notes').onSnapshot(s => { S.notes = (s.exists && s.data()) || {}; schedule(); }, () => {});
     if (!window.LandingApp) db.doc('meta/app').onSnapshot(s => { S.appInfo = s.exists ? s.data() : null; schedule(); }, () => {});
     if (!window.LandingApp) carrier(db).catch(() => {});

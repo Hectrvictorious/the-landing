@@ -24,7 +24,30 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_health import FAILS, MOCK, ROOT, check, chrome, serve  # noqa: E402
 
 ET = ZoneInfo('America/New_York')
-VIEWS = ['today', 'checkin', 'life', 'loops', 'horizon']
+VIEWS = ['today', 'checkin', 'social', 'life', 'loops', 'horizon']
+
+
+def pretend_people(D):
+    """Made-up people for the Social tab, by circle, the way meta/social keeps them. Real names stay in the private page."""
+    who = lambda order, name, circle, every, last, how='text', **more: dict({'name': name, 'circle': circle, 'order': order, 'every': every, 'last': last, 'how': how}, **more)
+    return {
+        'circles': [{'id': 'family', 'name': 'Family'}, {'id': 'friends', 'name': 'Friends'}, {'id': 'choir', 'name': 'Choir', 'day': 6}],
+        'after': ['a chapter of your book', 'ten minutes at the piano'],
+        'people': {
+            'mom': who(1, 'Mom', 'family', 7, D(-9), 'call', asks=['How is the garden doing?', 'What are you reading?']),
+            'ray': who(2, 'Uncle Ray', 'family', 30, D(-12), 'email', first='Ray', about='He is planning a trip in the spring.', birthday=D(5)[5:]),
+            'avery': who(3, 'Avery Lane', 'family', 14, D(-6)),
+            'dana': who(4, 'Dana Whitfield', 'friends', 14, D(-23), about='You talked about a walk by the lake, and Dana was going to pick the day.',
+                        words=['Hey Dana! I am still up for that walk by the lake. Does Saturday work, or is Sunday better?', 'Hi Dana! How is the new job treating you?'],
+                        note='The dog is called Biscuit.'),
+            'theo': who(5, 'Theo Marsh', 'friends', 30, D(-26), about='Theo sent you a song to listen to.'),
+            'priya': who(6, 'Priya Nolan', 'friends', 60, D(-51), 'email'),
+            'lou': who(7, 'Lou Ferris', 'choir', 14, D(-15)),
+            'grace': who(8, 'Grace Tilden', 'choir', 30, D(-24)),
+            'gracem': who(9, 'Grace Moreno', 'choir', 30, D(-4)),
+            'sam': who(10, 'Sam Ortega', 'choir', 60, D(-20), rest=D(21)),
+        },
+    }
 
 
 def pretend(today, hour=10):
@@ -43,18 +66,20 @@ def pretend(today, hour=10):
         'days/' + D(): {
             'date': D(), 'long': long(0), 'edition': 'Morning edition', 'writtenLabel': '8:16 AM',
             'nameTheDay': 'A quiet Saturday: one real errand, a walk before the rain, and room to breathe.',
-            'weather': 'Cloudy, 41°F, light rain after 3 PM.',
+            'weather': 'Cloudy, 36° to 41°, light rain after 3 PM and clearing by midnight. Tomorrow: sun, a light north wind and 30° to 38°. The steps may be icy after dark.',
             'oneThing': {'title': 'Book the car inspection', 'why': 'It is due by the end of the month, and the good morning slots go first.',
                          'firstStep': 'Open the garage’s booking page and pick any morning next week.', 'minutes': 10, 'area': 'home', 'loopId': 'l-car',
                          'script': 'Hi, I’d like to book a state inspection. Any morning next week works.',
                          'alternates': [{'title': 'Sort the receipts folder', 'loopId': 'l-receipts', 'why': 'Ten minutes now saves an hour in April.', 'area': 'money'}]},
             'today': [
                 {'id': 't1', 'time': '9:30 AM', 'title': 'Walk before the rain', 'note': 'Twenty minutes is plenty.', 'area': 'health'},
-                {'id': 't2', 'time': '11:00 AM', 'title': 'Call the bank about the new card', 'note': 'Ask when it ships.', 'area': 'money', 'loopId': 'l-bank'},
+                {'id': 't2', 'time': '11:00 AM', 'title': 'Call the bank about the new card', 'note': 'Ask when it ships, and whether the old one keeps working until then. The number is on the back of the card.', 'area': 'money', 'loopId': 'l-bank'},
+                {'id': 'move', 'time': 'Afternoon', 'title': 'After the walk: Day A, balance', 'note': 'Only if the day leaves room. Each move done twice: heel raises, 10; wall push-ups, 8; one-leg stand, 20 seconds a side. One move counts.', 'area': 'health'},
                 {'id': 't3', 'time': 'Afternoon', 'title': 'Practice the new piece', 'note': 'The second page, slowly.', 'area': 'music'},
+                {'id': 't5', 'time': 'Any time', 'title': 'Plan the spring trip', 'area': 'friends', 'loopId': 'l-trip'},
                 {'id': 't4', 'time': '6:30 PM', 'title': 'Dinner with friends', 'kind': 'event', 'area': 'friends'},
             ],
-            'ticks': {'t1': True},
+            'ticks': {'t1': True, 'move': True, 'move:heels:1': True, 'move:wall:1': True},
             'comingUp': [
                 {'date': D(1), 'title': 'Recycling goes out', 'area': 'home'},
                 {'date': D(2), 'title': 'Team planning meeting', 'note': 'Bring the draft schedule.', 'area': 'work'},
@@ -81,6 +106,7 @@ def pretend(today, hour=10):
                              'steps': [{'id': 's1', 'text': 'Empty the folder onto the desk'}, {'id': 's2', 'text': 'Toss the ones older than a year'}, {'id': 's3', 'text': 'File the rest by month'}],
                              'stepTicks': {'s1': True}},
         'loops/l-gift': {'title': 'Pick a birthday present', 'status': 'open', 'due': D(6), 'area': 'friends', 'source': 'from a note on Tuesday'},
+        'loops/l-trip': {'title': 'Plan the spring trip', 'status': 'open', 'area': 'friends', 'minutes': 5, 'offer': 'Lay out three weekends in April with the train times.'},
         'loops/l-shelf': {'title': 'Fix the wobbly shelf', 'status': 'unsure', 'area': 'home', 'source': 'from a note last month'},
         'loops/l-quote': {'title': 'Insurance quote', 'status': 'waiting', 'area': 'money', 'why': 'Waiting on the agent to send the numbers.'},
         'loops/l-draft': {'title': 'Draft the January schedule', 'status': 'open', 'due': D(2), 'area': 'work',
@@ -88,6 +114,8 @@ def pretend(today, hour=10):
                                       'result': {'summary': 'A first draft with the four standing meetings and two open slots.',
                                                  'body': 'Mondays 9:00  Team check-in\nWednesdays 2:00  Planning\nThursdays 10:00  One-on-ones\nFridays 3:00  Wrap-up'}}},
         'loops/l-water': {'title': 'Pay the water bill', 'status': 'done', 'doneAt': at(-1, 16), 'area': 'money'},
+        'loops/l-lamp': {'title': 'Pick a reading lamp', 'status': 'done', 'doneAt': at(-1, 18), 'area': 'home',
+                         'handoff': {'status': 'ready', 'askedAt': at(-2, 15), 'doneAt': at(-1, 13, 10), 'result': {'summary': 'Three lamps under $40, the warm one first.'}}},
         'loops/l-rem': {'kind': 'reminder', 'title': 'Recycling out tonight', 'status': 'open', 'due': D(), 'time': '19:00', 'repeat': 'weekly', 'area': 'home'},
         'feeds/weather': {'name': 'Weather watch', 'sentence': 'Rain moves in after 3 PM and clears by morning.', 'at': at(0, 7, 50), 'date': D()},
         'feeds/market': {'name': 'Market watch', 'sentence': 'A calm week. Nothing needs a decision.', 'detail': ['Savings rate unchanged', 'Index funds up 0.4% on the week'],
@@ -116,8 +144,14 @@ def pretend(today, hour=10):
             'checkin': [{'id': 'energy', 'label': 'Energy right now', 'options': [{'v': 'low', 't': 'Low'}, {'v': 'ok', 't': 'OK'}, {'v': 'good', 't': 'Good'}]},
                         {'id': 'sleep', 'label': 'Sleep last night', 'options': [{'v': 'poor', 't': 'Poor'}, {'v': 'ok', 't': 'OK'}, {'v': 'good', 't': 'Good'}]}],
             'rhythm': [{'id': 't1', 'label': 'Walk'}, {'id': 't3', 'label': 'Practice'}],
+            'workout': {'item': 'move', 'times': 2, 'days': {
+                'A': [{'id': 'heels', 'name': 'Heel raises', 'count': '10'}, {'id': 'wall', 'name': 'Wall push-ups', 'count': '8'}, {'id': 'stand', 'name': 'One-leg stand', 'count': '20 seconds a side'}],
+                'B': [{'id': 'march', 'name': 'Marching in place', 'count': '1 minute'}]}},
         },
         'meta/status': {'next': 'Next: the after-lunch update, about 1:15 PM.'},
+        'meta/social': pretend_people(D),
+        'checkins/' + D(-1): {'date': D(-1), 'so_lou': 'done'},
+        'checkins/' + D(-3): {'date': D(-3), 'so_mom': 'done', 'so_theo': 'later'},
         'meta/notes': {'items': [{'id': 'n1', 'key': 'today/coming-up', 'title': 'Coming up', 'said': 'Can this show two weeks?', 'reply': 'It can: tap Show more under Coming up.', 'at': at(0, 8, 14)}]},
     }
     # the ring's last ten days, the way the Health page keeps them on the phone (a night's start is minutes from that

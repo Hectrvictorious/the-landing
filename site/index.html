@@ -8,7 +8,7 @@
 <meta name="description" content="One page for the day: the one thing, today, every part of life, and what's coming.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://ntfy.sh; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261223T132804">
+<meta name="landing-build" content="20261223T160619">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -194,8 +194,8 @@ svg.i { width: 17px; height: 17px; flex: none; }
 .ed-nav button { background: var(--surface); border: 0; box-shadow: var(--shadow); font-family: var(--font-display); font-weight: 600; font-size: 14.5px; color: var(--ink-2); padding: 4px 11px; cursor: pointer; border-radius: 999px; min-height: 34px; white-space: nowrap; }
 .ed-nav button[disabled] { opacity: .4; cursor: default; box-shadow: none; background: transparent; }
 .lede { font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.24; color: var(--ink); text-wrap: pretty; padding: 2px 4px 0; max-width: 30em; }
-.weather { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-ui); font-size: 14.5px; color: var(--ink-2); background: var(--surface); border-radius: 999px; padding: 6px 14px 6px 10px; box-shadow: var(--shadow); }
-.weather svg.i { width: 19px; height: 19px; color: var(--h-blue); }
+.weather { display: inline-flex; align-items: flex-start; gap: 8px; font-family: var(--font-ui); font-size: 14.5px; color: var(--ink-2); background: var(--surface); border-radius: 17px; padding: 6px 14px 6px 10px; box-shadow: var(--shadow); }
+.weather svg.i { width: 19px; height: 19px; margin-top: 1px; color: var(--h-blue); }
 
 /* Eyebrows: the small coloured label on top of the hour, the one thing and the habit */
 .eyebrow { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 700; font-size: 16.5px; letter-spacing: .005em; color: var(--ink-2); }
@@ -234,6 +234,15 @@ svg.i { width: 17px; height: 17px; flex: none; }
 .trow.on .ttitle { text-decoration: line-through; color: var(--muted); }
 .trow.on .ttime { color: var(--muted); background: var(--surface-2); }
 .trow .adot { margin-top: 8px; }
+/* on Today the time, Edit and the colour share the first line, and the words get the whole width under it */
+.tlist.day .trow { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; column-gap: 12px; row-gap: 0; }
+.tlist.day .trow > .tick, .tlist.day .tslot { grid-row: 1 / span 2; }
+.tlist.day .tmain { display: contents; }
+.tlist.day .tmain > * { grid-column: 2 / -1; justify-self: start; }
+.tlist.day .tmain > :first-child { grid-column: 2; }
+.tlist.day .tedit { grid-area: 1 / 3; margin-bottom: -14px; }
+.tlist.day .adot { grid-area: 1 / 4; }
+.tlist.day .wk, .tlist.day .linkbox { grid-column: 1 / -1; margin-top: 12px; }
 
 /* Question */
 .ask { border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: color-mix(in srgb, var(--h-coral) 7%, var(--surface)); }
@@ -380,11 +389,36 @@ section.now { padding: 14px 16px; display: flex; flex-direction: column; gap: 6p
 .loop-edit:hover, .tedit:hover { color: var(--h-spruce); }
 .tsent { color: var(--ink-2); font-size: 15px; background: color-mix(in srgb, var(--h-violet) 7%, var(--surface)); border-radius: 10px; padding: 6px 10px; margin-top: 6px; overflow-wrap: anywhere; }
 .tsent .link { padding: 2px 0; min-height: 30px; font-size: 14px; }
-.tmain .linkbox { margin: 8px 0 2px; }
+/* his words to Claude: the box runs the width of the card, with the button under it where both don't fit */
+.linkbox:has(.hand-in) { flex-wrap: wrap; }
+.linkbox .hand-in { flex: 1 1 240px; }
 .hand .body { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border-radius: 10px; padding: 10px 12px; font-size: 15.5px; }
 .backrow { border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-direction: column; gap: 6px; }
 .backrow:first-child { border-top: 0; padding-top: 0; }
 .backrow h3 { font-family: var(--font-display); font-weight: 700; font-size: 18.5px; line-height: 1.25; }
+/* the workout on today's list: one row a move, one box each time it is done */
+.trow.going .ttitle { text-decoration: none; color: inherit; }
+.wk { background: var(--surface-2); border-radius: 14px; padding: 4px 6px 10px 14px; }
+.wk-r { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--times), 48px); align-items: center; justify-items: center; min-height: 48px; border-top: 1px solid var(--line); }
+.wk-r:first-child { border-top: 0; }
+.wk-r > span { justify-self: start; font-family: var(--font-display); font-weight: 600; font-size: 17.5px; line-height: 1.2; padding: 6px 0; }
+.wk-r small { display: block; font-family: var(--font-ui); font-weight: 400; font-size: 14px; color: var(--ink-2); }
+.wk-r .tick { width: 32px; height: 32px; margin: 0; }
+.wk-r .tick[aria-pressed="true"]::after { left: 10px; top: 5px; width: 7px; height: 14px; }
+.wk-r .tick::before { content: ""; position: absolute; inset: -9px; }   /* a finger's width to hit */
+.wk-h { min-height: 32px; }
+.wk-h > span, .wk-h i { font-family: var(--font-ui); font-weight: 400; font-style: normal; font-size: 13.5px; color: var(--muted); }
+.wk-h + .wk-r { border-top: 0; }
+.thand { margin-top: 6px; }
+/* the quick checks on Today, one at a time, and tonight's bedtime on the evening card */
+.quick { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.quick:empty { display: none; }
+.chip.said { font-weight: 500; color: var(--muted); }
+.chip.said b { font-weight: 700; color: var(--ink); }
+.link.skip { font-size: 14px; color: var(--muted); min-height: 32px; }
+.now .seg { margin-top: 6px; gap: 8px; }
+.bedline { font-size: 15.5px; color: var(--ink-2); border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
+.bedline b { font-family: var(--font-display); font-weight: 700; font-size: 18px; color: var(--ink); }
 /* one habit at a time: the plan, one question a day, and a record where a blank is only a blank */
 .habit { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .habit .eyebrow { color: var(--h-green); }
@@ -473,16 +507,45 @@ html.hl-open, html.hl-open body { overflow: hidden; }
 .hw-list summary { font-family: var(--font-ui); font-size: 14px; color: var(--ink-2); cursor: pointer; min-height: 32px; }
 .hw-list p { margin: 4px 0 0; font-family: var(--font-ui); font-size: 14px; color: var(--ink-2); }
 
+/* Social (page.js): today's person in the one thing's card, in teal; words to start from; the week in dots; the list folded by circle */
+.one.so { --accent: var(--h-teal); --accent-soft: color-mix(in srgb, var(--h-teal) 11%, var(--surface)); }
+.one.so .row { gap: 8px 14px; }
+.so-say { background: var(--surface-2); border-radius: 14px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+.so-say .lab { font-family: var(--font-display); font-weight: 700; font-size: 15px; color: var(--ink-2); }
+.so-say p { overflow-wrap: anywhere; white-space: pre-line; }
+.so-go { display: block; width: 100%; min-height: 30px; padding: 0; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.so-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.so-d { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.so-d b { min-width: 26px; border-radius: 999px; font-family: var(--font-display); font-weight: 600; font-size: 14px; line-height: 22px; text-align: center; color: var(--muted); }
+.so-d.tod b { color: var(--accent-ink); background: var(--accent); }
+.so-d i { width: 20px; height: 20px; border-radius: 50%; border: 1.5px dotted var(--quiet); }
+.so-d i.on { background: var(--good); border: 1.5px solid var(--good); }
+.so-d i.na { width: 8px; height: 2px; margin: 9px 0; border: 0; border-radius: 1px; background: var(--line); }
+.so-c { border-top: 1px solid var(--line); }
+.so-c:first-child { border-top: 0; }
+.so-h { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 10px; align-items: center; width: 100%; min-height: 56px; padding: 8px 0; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.so-h b { font-family: var(--font-display); font-weight: 700; font-size: 18.5px; line-height: 1.25; }
+.so-h .hn { font-family: var(--font-ui); font-weight: 600; font-size: 13px; line-height: 1; color: var(--ink-2); background: var(--surface-2); border-radius: 999px; padding: 6px 10px; }
+.so-h::after { content: "\203A"; grid-row: 1; grid-column: 3; font-family: var(--font-display); font-weight: 600; font-size: 22px; line-height: 1; color: var(--muted); }
+.so-h[aria-expanded="true"]::after { transform: rotate(90deg); }
+.so-h .meta { grid-row: 2; grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.so-p { display: flex; gap: 12px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); }
+.so-p .tick { margin-top: 0; }
+.so-n { flex: 1; min-width: 0; min-height: 48px; padding: 4px 0; display: flex; flex-direction: column; justify-content: center; background: none; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.so-n b { font-family: var(--font-display); font-weight: 600; font-size: 18px; line-height: 1.2; }
+.so-b { padding: 2px 0 14px 40px; display: flex; flex-direction: column; gap: 10px; }
+.so-b .linkbox { margin-bottom: 0; }
+
 /* Tab bar: the current view's icon sits in a soft pill */
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); box-shadow: 0 -1px 0 var(--line), 0 -6px 18px rgba(19, 32, 42, .05); padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 20; }
-.tabs-in { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: repeat(5, 1fr); }
+.tabs-in { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .tab { background: none; border: 0; padding: 7px 2px 8px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: var(--font-display); font-weight: 600; font-size: 14px; letter-spacing: .02em; color: var(--muted); cursor: pointer; position: relative; min-height: 62px; }
-.tab svg { width: 24px; height: 24px; padding: 4px 16px; box-sizing: content-box; border-radius: 999px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tab svg { width: 24px; height: 24px; padding: 4px 14px; box-sizing: content-box; border-radius: 999px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tab[aria-current="page"] { color: var(--ink); }
 .tab[aria-current="page"] svg { color: var(--h-spruce); background: color-mix(in srgb, var(--h-spruce) 15%, var(--surface)); }
 .tab .count { position: absolute; top: 3px; left: calc(50% + 10px); background: var(--accent); color: var(--accent-ink); font-family: var(--font-ui); font-size: 11px; font-weight: 700; border-radius: 999px; min-width: 18px; height: 18px; line-height: 18px; padding: 0 5px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
 .tab .count.calm { background: var(--pick); color: var(--pick-ink); }
-@media (max-width: 380px) { .tab { font-size: 13px; letter-spacing: 0; } .tab svg { padding: 4px 12px; } }
+@media (max-width: 380px) { .tab { font-size: 13px; letter-spacing: 0; padding-left: 0; padding-right: 0; } .tab svg { padding: 4px 9px; } .tab .count { left: calc(50% + 6px); } }
 
 /* Toast */
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg); font-family: var(--font-ui); font-size: 14.5px; padding: 11px 16px; border-radius: 14px; box-shadow: var(--lift); display: flex; gap: 14px; align-items: center; max-width: calc(100vw - 32px); z-index: 30; }
@@ -562,6 +625,7 @@ html.hl-open, html.hl-open body { overflow: hidden; }
     <div id="todayFoot"></div>
   </main>
   <main class="view" id="view-checkin" hidden></main>
+  <main class="view" id="view-social" hidden></main>
   <main class="view" id="view-life" hidden></main>
   <main class="view" id="view-loops" hidden></main>
   <main class="view" id="view-horizon" hidden></main>
@@ -571,6 +635,7 @@ html.hl-open, html.hl-open body { overflow: hidden; }
   <div class="tabs-in">
     <button class="tab" type="button" data-act="nav" data-id="today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M6.5 18a5.5 5.5 0 0 1 11 0M12 5v3M4.9 9.9l2 2M19.1 9.9l-2 2"/></svg>Today</button>
     <button class="tab" type="button" data-act="nav" data-id="checkin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 1-4.1 15.95L3.5 20.5l1.05-4.4A8.5 8.5 0 0 1 12 3.5z"/><path d="M8.4 12.3l2.5 2.5 4.8-5.2"/></svg>Check in<span class="count calm" id="askCount" hidden></span></button>
+    <button class="tab" type="button" data-act="nav" data-id="social"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.3"/><path d="M3.2 19c.4-3.4 2.7-5.200 5.800-5.200s5.400 1.800 5.800 5.200M15.300 5.500a3.100 3.100 0 0 1 0 6M17.200 14.300c2 .6 3.300 2.200 3.600 4.700"/></svg>Social<span class="count calm" id="socialCount" hidden>1</span></button>
     <button class="tab" type="button" data-act="nav" data-id="life"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5v4.5M8 11.5C8 8.7 9.8 7 12 7s4 1.700 4 4.500V15l-1 5c-.3 1.400-1.500 2-3 2s-2.700-.6-3-2l-1-5zM8 15h8"/></svg>Life</button>
     <button class="tab" type="button" data-act="nav" data-id="loops"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.500l1.800 1.800L9 5M4 12.500l1.800 1.800L9 11M4 18.500l1.800 1.800L9 17M12.500 7H20M12.500 13H20M12.500 19H20"/></svg>Loops<span class="count" id="loopCount" hidden></span></button>
     <button class="tab" type="button" data-act="nav" data-id="horizon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500l2.600 5.300 5.900.900-4.300 4.100 1 5.800-5.200-2.700-5.200 2.700 1-5.800-4.300-4.100 5.900-.900z"/></svg>Horizon</button>
