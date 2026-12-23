@@ -3,9 +3,10 @@
 
 The page's notes live in a private database. The phone app can't reach it, so each morning the agent:
 
-  collect   reads the sealed taps waiting on the relay and in the site's sealed copy, opens them with the key,
-            checks each one against a short list of things a tap is allowed to change, and applies them to an
-            export of the database. It writes the documents that changed, for the agent to save back.
+  collect   reads the sealed taps the phone handed to GitHub (the repository's "taps" branch and the site's sealed
+            copy) and any on the relay, opens them with the key, checks each one against a short list of things a tap
+            is allowed to change, and applies them to an export of the database. It writes the documents that changed,
+            for the agent to save back.
   publish   takes a fresh export, packs it into one edition and seals it. It puts the sealed edition on GitHub (the
             repository's "editions" branch, then asks the site to publish it), the way the ferry app works, and
             falls back to the relay only if GitHub can't be reached. --via relay|both changes that.
@@ -17,10 +18,11 @@ page.js), and three small commands do the run's side of it:
   unpack    opens the sealed picture the page saved for that job (read back with read_asset) into an export folder.
   pack      seals the documents that collect changed, with the phone key, into a picture for the page to write back.
 
-The key never leaves the agent's sandbox, the private database and the owner's devices. Neither does the relay
-address the phone's taps travel on, which is made from the key. Since December 2026 that is a private address: the
-first one was also written in the site's public settings, so the phone moves to the new one as soon as the site's
-copy shows it has it (as a locked GitHub secret). collect reads both and says which one the phone is on ("address").
+The key never leaves the agent's sandbox, the private database and the owner's devices. Neither does the private relay
+address, which is made from the key. The relay takes nothing from web apps since December 16, 2026, so the phone's taps
+come through GitHub (see take_taps.py). The relay still carries an edition when GitHub can't, and the taps of another
+of the owner's apps, which uses the first address. collect reads both addresses, and "address" in what it prints says
+whether the site's copy has the private one (as a locked GitHub secret).
 
 Usage:
   landing_sync.py ask     --job-dir DIR
@@ -40,6 +42,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 RELAY = 'https://ntfy.sh/'
 SITE = 'https://hectrvictorious.github.io/the-landing/'
 REPO = 'Hectrvictorious/the-landing'
+TAPS = f'https://raw.githubusercontent.com/{REPO}/taps/taps.json'     # the phone's taps as the site's workflow took them (take_taps.py)
 CHUNK = 2700
 UA = 'the-landing agent (personal use)'
 YMD = re.compile(r'^\d{4}-\d{2}-\d{2}$')
@@ -48,8 +51,8 @@ COLLECTIONS = ['areas', 'stars', 'loops', 'days', 'feeds', 'inbox', 'asks', 'lea
 NEVER_PUBLISH = {'meta/app', 'meta/sync', 'meta/github'}
 DAY = 86400
 HOLD_DAYS = 3        # a tap whose document is missing from the export waits this long before it is given up on
-MAX_OP_DAYS = 15     # the app forgets its own taps after 14 days; anything older is not applied
-KEEP_FOLDED_DAYS = 21  # how long the private page remembers which taps it has brought in
+MAX_OP_DAYS = 40     # taps older than this are not applied. Each edition tells the app ("tapDays"), which keeps older ones and doesn't send them
+KEEP_FOLDED_DAYS = 50  # how long the private page remembers which taps it has brought in (longer than MAX_OP_DAYS, so none is applied twice)
 TELL_FOLDED_DAYS = 8   # how far back an edition tells devices "these are in" (the site keeps taps for 6 days)
 
 b64e = lambda b: base64.urlsafe_b64encode(b).decode().rstrip('=')
@@ -65,9 +68,9 @@ class Key:
         self.aes = AESGCM(b)
         self.fp = hashlib.sha256(b).hexdigest()[:8]
         self.topic = 'tl' + hashlib.sha256(('topic:' + raw).encode()).hexdigest()[:22]
-        # The private address (December 2026). The first one, above, was also written in the site's public settings, so
-        # the phone moves its taps to this one, which exists only where the key does and in the site's locked GitHub
-        # secret. The site shows it has it with this short check (never the address); the phone moves when it sees it.
+        # The private address (December 2026). The first one, above, was once written in the site's public settings; this
+        # one exists only where the key does and in the site's locked GitHub secret. The site shows it has it with this
+        # short check, never the address.
         self.topic2 = 'tl' + hashlib.sha256(('relay2:' + raw).encode()).hexdigest()[:30]
         self.check = hashlib.sha256(('relay check:' + self.topic2).encode()).hexdigest()[:16]
 
@@ -361,10 +364,15 @@ def merge(a, b):
     return a
 
 
-def fetch_envelopes(key, relay, site):
-    """Everything sealed with this key that is still on the relay (both addresses: the phone moves from the first to
-    the private one) or in the site's copy. Also says whether the site's copy has the private address."""
+def fetch_envelopes(key, relay, site, taps):
+    """Everything sealed with this key on the repository's "taps" branch, in the site's copy or still on the relay
+    (both addresses). Also says whether the site's copy has the private address."""
     envs, notes, private = {}, [], False
+    code, body = get_retry(taps, tries=3)
+    if code == 200:
+        try: envs.update({e['id']: e for e in json.loads(body).get('events', []) if valid_env(e, key.fp)})
+        except Exception: notes.append('the taps branch was unreadable')
+    elif code != 404: notes.append(f'the taps branch did not answer ({code})')
     for topic in (key.topic2, key.topic):
         code, body = get_retry(f'{relay}{topic}/json?poll=1&since=12h')
         if code == 200:
@@ -373,7 +381,7 @@ def fetch_envelopes(key, relay, site):
                     m = json.loads(line)
                     if m.get('event') == 'message':
                         e = json.loads(m.get('message') or '')
-                        if valid_env(e, key.fp): envs[e['id']] = e
+                        if valid_env(e, key.fp): envs.setdefault(e['id'], e)
                 except Exception: pass
         elif f'the relay did not answer ({code})' not in notes: notes.append(f'the relay did not answer ({code})')
     code, body = get_retry(f'{site}data/sync.json?t={int(time.time())}', tries=3)
@@ -417,16 +425,17 @@ def cmd_collect(a):
     cols, problems = export_problems(docs)
     if problems: print(json.dumps({'ok': False, 'problems': problems, 'collections': cols})); sys.exit(3)
     sync = copy.deepcopy(docs.get('meta/sync', {}).get('data', {})); folded = sync.get('folded', {}) if isinstance(sync.get('folded'), dict) else {}
-    envs, notes, private = fetch_envelopes(key, a.relay, a.site)
-    ops = []
+    envs, notes, private = fetch_envelopes(key, a.relay, a.site, a.taps)
+    ops = []; now = time.time()
     for g, raw in open_groups(key, envs, 'o'):
         try: o = json.loads(raw.decode())
         except Exception: continue
-        if isinstance(o, dict) and o.get('id') == g and g not in folded: ops.append(o)
+        if not (isinstance(o, dict) and o.get('id') == g): continue
+        if g in folded: folded[g] = int(now)      # still being sent, so its device missed the word: the next edition names it again
+        else: ops.append(o)
     ops.sort(key=lambda o: (o.get('ts', 0), o.get('id', '')))
     work = {p: copy.deepcopy(v['data']) for p, v in docs.items()}
     changed, deleted, applied, rejected, held, touched, replaced = set(), set(), [], [], [], {}, set()
-    now = time.time()
     for o in ops:
         # A check-in or a week's list first made on the phone may already exist here (made on the page the same day).
         # Then the phone's whole-document write becomes an addition, so neither side's taps are lost.
@@ -504,7 +513,7 @@ def cmd_publish(a):
     cutf = now.timestamp() - TELL_FOLDED_DAYS * DAY
     tell = sorted(k for k, v in folded.items() if isinstance(v, (int, float)) and v > cutf)
     sid = 'S' + now.strftime('%Y%m%d%H%M%S') + secrets.token_hex(3)
-    base = {'v': 1, 'sid': sid, 'asOf': now.isoformat(timespec='milliseconds').replace('+00:00', 'Z'), 'folded': tell, 'docs': keep}
+    base = {'v': 1, 'sid': sid, 'asOf': now.isoformat(timespec='milliseconds').replace('+00:00', 'Z'), 'folded': tell, 'tapDays': MAX_OP_DAYS, 'docs': keep}
     packed = gzip.compress(json.dumps(base, ensure_ascii=False, separators=(',', ':')).encode(), 9)
     envs = seal_group(key, 's', packed, sid, int(now.timestamp() * 1000))
     os.makedirs(a.out, exist_ok=True)
@@ -740,7 +749,7 @@ if __name__ == '__main__':
     for name, fn in (('check', cmd_check), ('collect', cmd_collect), ('publish', cmd_publish)):
         sp = sub.add_parser(name); sp.set_defaults(fn=fn)
         sp.add_argument('--export', required=True); sp.add_argument('--key-file', required=True); sp.add_argument('--out', required=(name != 'check'))
-        sp.add_argument('--relay', default=RELAY); sp.add_argument('--site', default=SITE)
+        sp.add_argument('--relay', default=RELAY); sp.add_argument('--site', default=SITE); sp.add_argument('--taps', default=TAPS)
         sp.add_argument('--repo', default=REPO); sp.add_argument('--via', choices=('github', 'relay', 'both'), default='github')
     sp = sub.add_parser('ask'); sp.set_defaults(fn=cmd_ask); sp.add_argument('--job-dir', required=True)
     sp = sub.add_parser('unpack'); sp.set_defaults(fn=cmd_unpack)

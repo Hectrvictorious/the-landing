@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """Keep site/data/sync.json, the sealed copy of the app's messages, current. No history is kept.
 
-The newest edition and the owner's taps travel through a public relay (ntfy.sh) as encrypted envelopes. The relay
-forgets a message after about 12 hours, so the site's workflow runs this every half hour: it starts from the copy
-the live site is serving, adds whatever is new on the relay, and trims the result. The file is published with the
-site but never committed, so the repository holds no record of past messages.
+Editions and the owner's taps travel as encrypted envelopes. The site's workflow runs this whenever the phone app
+hands over taps, whenever the site is published, and on a timer: it starts from the copy the live site is serving,
+adds the taps on the repository's "taps" branch (see take_taps.py), the newest edition on its "editions" branch and
+whatever is new on the relay (ntfy.sh, which only carries an edition when GitHub can't), and trims the result. The
+file is published with the site but never committed, so the repository holds no record of past messages.
 
 This script never sees the key. It only checks each envelope's shape and key fingerprint.
 
 The relay address (SYNC_TOPIC) comes from the repository's locked secret TAP_ADDRESS and is never written anywhere:
 not in this file, not in the workflow, not in the copy, not in the log. The copy carries only a short check of it
-("relay"), so the owner's devices can tell the site has their private address before they move their taps to it.
+("relay"), so the agent can tell that the site reads the private address before it posts an edition there.
 Without the secret the copy is still kept and still gets each new edition; only the relay is not read.
 
-Usage: merge_sync.py site/data/sync.json     (env SYNC_TOPIC, SYNC_FP, SITE_URL, EDITION_FILE; RELAY_URL for tests)
+Usage: merge_sync.py site/data/sync.json     (env SYNC_TOPIC, SYNC_FP, SITE_URL, EDITION_FILE, TAPS_FILE; RELAY_URL for tests)
 Exit 3 means the live copy could not be read; the workflow then leaves the site as it is."""
 import hashlib, json, os, re, subprocess, sys, time
+
+from take_taps import FIELDS, KEEP_OP_DAYS, valid as valid_env
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'site/data/sync.json'
 TOPIC = os.environ.get('SYNC_TOPIC', '').strip()
@@ -23,10 +26,8 @@ FP = os.environ.get('SYNC_FP', '').strip()
 SITE = os.environ.get('SITE_URL', '').strip().rstrip('/') + '/'
 RELAY = os.environ.get('RELAY_URL', 'https://ntfy.sh/').strip().rstrip('/') + '/'
 UA = 'the-landing archive (personal use)'
-B64 = re.compile(r'^[A-Za-z0-9_-]+$')
 DAY = 86400
 KEEP_STATES = 3          # newest complete editions kept
-KEEP_OP_DAYS = 6         # taps are folded into an edition within a day; this is slack
 MAX_BYTES = 3_000_000
 
 if not re.fullmatch(r'[0-9a-f]{8}', FP):
@@ -37,13 +38,7 @@ elif not TOPIC_OK: print('the TAP_ADDRESS secret is not a relay address (letters
 CHECK = hashlib.sha256(('relay check:' + TOPIC).encode()).hexdigest()[:16] if TOPIC_OK else ''
 
 
-def valid(e):
-    return (isinstance(e, dict) and e.get('v') == 1 and e.get('fp') == FP and e.get('k') in ('o', 's')
-            and isinstance(e.get('g'), str) and 8 <= len(e['g']) <= 40 and B64.match(e['g'])
-            and isinstance(e.get('i'), int) and isinstance(e.get('n'), int) and 1 <= e['n'] <= 400 and 0 <= e['i'] < e['n']
-            and e.get('id') == f"{e['g']}.{e['i']}" and isinstance(e.get('ts'), int)
-            and isinstance(e.get('iv'), str) and len(e['iv']) <= 24 and B64.match(e['iv'])
-            and isinstance(e.get('ct'), str) and len(e['ct']) <= 8000 and B64.match(e['ct']))
+def valid(e): return valid_env(e, FP)
 
 
 def curl(url, timeout=40):
@@ -89,7 +84,7 @@ elif TOPIC_OK:
         except Exception:
             continue
         if not valid(e) or e['id'] in have: continue
-        keep = {k: e[k] for k in ('v', 'fp', 'id', 'k', 'ts', 'g', 'i', 'n', 'iv', 'ct')}
+        keep = {k: e[k] for k in FIELDS}
         keep['rt'] = int(m.get('time') or time.time())
         events.append(keep); have.add(e['id']); added += 1
 
@@ -100,11 +95,24 @@ if ed and os.path.exists(ed):
     try:
         for e in json.load(open(ed)).get('events', []):
             if not valid(e) or e['id'] in have: continue
-            keep = {k: e[k] for k in ('v', 'fp', 'id', 'k', 'ts', 'g', 'i', 'n', 'iv', 'ct')}
+            keep = {k: e[k] for k in FIELDS}
             keep['rt'] = int(time.time())
             events.append(keep); have.add(e['id']); added += 1
     except Exception as err:
         print('edition file unreadable:', err, file=sys.stderr)
+
+# 2c. Add the taps the phone app handed to this workflow, now and in the last days (take_taps.py keeps them on the
+#     "taps" branch and leaves them in TAPS_FILE, each with the time it arrived).
+tf = os.environ.get('TAPS_FILE', '').strip()
+if tf and os.path.exists(tf):
+    try:
+        for e in json.load(open(tf)).get('events', []):
+            if not valid(e) or e['k'] != 'o' or e['id'] in have: continue
+            keep = {k: e[k] for k in FIELDS}
+            keep['rt'] = int(e.get('rt') or time.time())
+            events.append(keep); have.add(e['id']); added += 1
+    except Exception as err:
+        print('taps file unreadable:', err, file=sys.stderr)
 
 # 3. Trim: the newest complete editions, editions still arriving, and recent taps.
 now = time.time()
