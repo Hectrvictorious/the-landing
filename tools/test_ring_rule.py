@@ -28,6 +28,8 @@ cases = [
     ('a day with its night and the newer readings', op(dict(good, sleep={'start': -50, 'end': 410, 'asleep': 445, 'deep': 95, 'light': 255, 'rem': 95, 'awake': 15},
                                                              hrv=[[0, 54], [30, 52]], stress=[[0, 18], [840, 72]], temp=[[0, 34.0], [30, 34.1]])), None),
     ('a corrected night (Dec 19)', op(dict(good, sleep={'start': 0, 'end': 410, 'asleep': 395, 'deep': 95, 'light': 205, 'rem': 95, 'awake': 15, 'fall': 50, 'ringStart': -50})), None),
+    ('a corrected night when the ring could not tell how long falling asleep took', op(dict(good, sleep={'start': -50, 'end': 410, 'asleep': 445, 'awake': 15, 'ringStart': -50})), None),
+    ('a night with an empty number (the phone leaves it out instead)', op(dict(good, sleep={'start': -50, 'end': 410, 'fall': None})), 'ring sleep'),
     ('a night that took a day to fall asleep', op(dict(good, sleep={'start': 0, 'end': 410, 'fall': 2000})), 'ring sleep'),
     ('a night with a field it does not know', op(dict(good, sleep={'start': -50, 'end': 410, 'naps': 1})), 'ring sleep'),
     ('a night that ends after midnight', op(dict(good, sleep={'start': 0, 'end': 1500})), 'ring sleep'),

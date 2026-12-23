@@ -995,7 +995,7 @@
     const st = S.status || {};
     paint($('todayFoot'), '<p class="meta">' + (Array.isArray(src.reached) && src.reached.length ? 'Read for this edition: ' + esc(src.reached.join(', ')) + '. ' : '') +
       (Array.isArray(src.missed) && src.missed.length ? 'Couldn\'t reach: ' + esc(src.missed.join(', ')) + '. ' : '') + esc(st.next || 'Next edition: tomorrow, before 9:00 AM.') +
-      (window.LandingApp && window.LandingApp.status().waiting ? ' ' + window.LandingApp.status().waiting + ' of your taps are waiting for a signal.' : '') + '</p>');
+      (window.LandingApp && window.LandingApp.status().waiting ? ' ' + window.LandingApp.status().waiting + (window.LandingApp.status().waiting === 1 ? ' tap is' : ' taps are') + ' waiting to go out.' : '') + '</p>');
   }
 
   function renderCaps() {
@@ -1123,7 +1123,7 @@
       const when = Date.parse(st.baseAt || '') ? fDayTime.format(new Date(st.baseAt)) : '';
       return '<section class="sec" aria-labelledby="apH"><h2 class="h" id="apH">This device</h2><div class="card">' +
         '<p>' + (st.linked ? 'Linked. ' + (when ? 'The newest edition here arrived ' + esc(when) + '.' : 'No edition has arrived yet. The next one comes before 9 in the morning.') : 'Not linked yet.') +
-        (st.waiting ? ' ' + st.waiting + ' tap' + (st.waiting === 1 ? ' is' : 's are') + ' waiting to go out. They\'re saved here and will send by themselves.' : st.linked ? ' Everything you\'ve tapped has been sent.' : '') + '</p>' +
+        (st.waiting ? ' ' + st.waiting + ' tap' + (st.waiting === 1 ? ' is' : 's are') + ' waiting to go out. They\'re saved here' + (st.err ? '.' : ' and will send by themselves.') : st.linked ? ' Everything you\'ve tapped has been sent.' : '') + '</p>' +
         (st.err ? '<p class="notice bad">' + esc(st.err) + '</p>' : '') +
         (st.linked && st.address === 'first' && A.tapAddress ? tapStep(A) : '') +
         '<p class="meta">Your taps are saved on this device first, then sent sealed' + (st.address === 'private' ? ' to a private address' : '') + '. The page in Claude catches up each morning.</p>' +

@@ -29,6 +29,10 @@
   /* Numbers The Landing's morning run takes only once its tool knows them: the run says so in meta/config.ringFields,
      which reaches this phone with each edition. Until then they stay on this phone. */
   const LATER_FIELDS = ['sleep', 'hrv', 'stress', 'temp'];
+  /* Two details inside the night came later still: how long falling asleep took, and when the ring itself said sleep
+     began. They go only once ringFields names this too. A tool that doesn't know a field turns the whole day away, so
+     sending them early would cost the heart rate, the steps and the night itself. */
+  const NIGHT_EXTRA = 'fall';
   const USUAL_NIGHTS = 5;          // nights of history before the page compares a night with this ring's usual
   const SVG = 'http://www.w3.org/2000/svg';
   /* Opened over The Landing's own page (page.js), not as a page of its own. */
@@ -52,6 +56,7 @@
   const dayName = s => { const t = todayS(); if (s === t) return 'Today'; if (s === addDays(t, -1)) return 'Yesterday'; const d = dateOf(s); return WD[d.getDay()] + ' ' + MO[d.getMonth()] + ' ' + d.getDate(); };
   const whenText = ms => { if (!ms) return ''; const d = new Date(ms), s = ymd(d); const t = clockText(minuteOf(d)); return s === todayS() ? 'today at ' + t : s === addDays(todayS(), -1) ? 'yesterday at ' + t : dayName(s) + ' at ' + t; };
   const comma = n => Math.round(n).toLocaleString('en-US');
+  const whole = t => t.replace(/(\d|\bh) (?=(?:h|m|AM|PM|minutes)\b|\d+ m\b)/g, '$1\u00a0');      // in a sentence, "1 h 40 m" and "10:30 PM" stay on one line
   const durText = min => { const m = Math.round(min); return m < 60 ? m + ' m' : Math.floor(m / 60) + ' h ' + pad(m % 60) + ' m'; };
   const pause = ms => new Promise(r => setTimeout(r, ms));
   const toMiles = m => m / 1609.344;
@@ -63,6 +68,37 @@
   const plausible = v => v >= 25 && v <= 230;
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const sv = (tag, attrs) => { const e = document.createElementNS(SVG, tag); Object.keys(attrs || {}).forEach(k => e.setAttribute(k, attrs[k])); return e; };
+  /* small drawings, in the line of the main page's own (page.js, ICO), 24 by 24 */
+  const ICO = {
+    heart: '<path d="M12 19.5s-7-4.3-7-9.6A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.3c0 5.3-7 9.6-7 9.6z"/>',
+    pulse: '<path d="M3.5 12.5h4l2-5.5 4 11 2-5.5h5"/>',
+    moon: '<path d="M18.5 14.8A7.2 7.2 0 0 1 9.2 5.5a7.3 7.3 0 1 0 9.3 9.3z"/>',
+    steps: '<path d="M8 4c1.7 0 2.6 1.8 2.6 4 0 1.6-.5 2.6-.6 4H6.5C6.5 10.6 5.4 9.5 5.4 7.5 5.4 5.5 6.4 4 8 4zM6.6 14.5H10v1.2a1.7 1.7 0 0 1-3.4 0z"/><path d="M16 7.5c1.6 0 2.6 1.5 2.6 3.5 0 2-1.1 3.1-1.1 4.5H14c-.1-1.4-.6-2.4-.6-4 0-2.2.9-4 2.6-4zM14 18h3.4v1a1.7 1.7 0 0 1-3.4 0z"/>',
+    flame: '<path d="M12.3 3.5c.4 3.2 4.7 4.7 4.7 9.8a5 5 0 0 1-10 0c0-2 .9-3.2 2-4.1.1 1.5.7 2.4 1.5 2.6-.3-3 .3-6.2 1.8-8.3z"/>',
+    drop: '<path d="M12 3.8s6 6.2 6 10.3a6 6 0 0 1-12 0C6 10 12 3.8 12 3.8z"/>',
+    wave: '<path d="M3 12c1.5-5.5 3-5.5 4.5 0s3 5.5 4.5 0 3-5.5 4.5 0 3 5.5 4.5 0"/>',
+    star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+    gauge: '<path d="M5.3 17.5a8.2 8.2 0 1 1 13.4 0"/><path d="M12 13.5l3.4-4.3"/><circle cx="12" cy="13.7" r="1"/>',
+    therm: '<path d="M14.3 13.6V6a2.3 2.3 0 0 0-4.6 0v7.6a4.1 4.1 0 1 0 4.6 0z"/><path d="M12 9.5v7"/>',
+    batt: '<rect x="3" y="7.5" width="15.5" height="9" rx="2.3"/><path d="M21 10.8v2.4M6.3 10.5v3M9.5 10.5v3"/>',
+    bolt: '<path d="M13 3.5L5.5 13.5H11l-1 7 7.5-10H12z"/>'
+  };
+  const icon = (name, cls) => { const e = sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); if (cls) e.setAttribute('class', cls); e.innerHTML = ICO[name]; return e; };
+  const tile = (name, hue) => { const e = el('span', 'ico ' + hue); e.setAttribute('aria-hidden', 'true'); e.appendChild(icon(name)); return e; };
+  /* The harbor at the top follows the hour and the season as the main page's does (page.js, renderMast), by the same
+     clock (Eastern), so the sky doesn't change when Health opens over it. */
+  const fHarbor = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+  function harbor() {
+    const at = {}; fHarbor.formatToParts(new Date()).forEach(p => { at[p.type] = Number(p.value); });
+    const c = (at.hour % 24) + at.minute / 60, mo = at.month, root = document.documentElement;
+    const tod = c < 5 || c >= 20 ? 'night' : c < 11 ? 'morning' : c < 16.5 ? 'day' : 'evening';
+    const season = mo === 12 || mo <= 2 ? 'winter' : mo <= 5 ? 'spring' : mo <= 8 ? 'summer' : 'fall';
+    if (root.dataset.tod === tod && root.dataset.season === season) return;
+    root.dataset.tod = tod; root.dataset.season = season;
+    const meta = document.querySelector('meta[name="theme-color"]'), sky = getComputedStyle(root).getPropertyValue('--sky-a').trim();
+    if (meta && sky) meta.setAttribute('content', sky);
+  }
+  harbor();
   let toastT = 0;
   function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3200); }
 
@@ -144,7 +180,7 @@
     const hrvAll = halfHours(r.hrv, 5, 250, 0, 1440), hrvNight = halfHours(r.hrv, 5, 250, 0, wake);
     const temps = (Array.isArray(r.temp) ? r.temp : []).filter(q => q[1] >= 25 && q[1] <= 42 && q[0] * 30 < wake).map(q => q[1]);
     return {
-      pts: pts, spot: spot, range: range, n: all.length,
+      pts: pts, spot: spot, every: Math.max(range, gaps.length ? Math.round(step) : 0), n: all.length,
       rest: rest === null ? null : Math.round(rest),
       low: all.length ? Math.min.apply(null, all) : null, high: all.length ? Math.max.apply(null, all) : null,
       avg: all.length ? Math.round(sum(all) / all.length) : null,
@@ -200,13 +236,13 @@
     out.asleep = out.deep + out.light + out.rem;
     return out.asleep > 0 ? out : null;
   }
-  /* The ring's night, corrected for what a ring misses (Dec 19, 2026: Josh's Galaxy Watch saw 51 minutes of lying
-     awake before sleep and 6 h 04 m asleep on a night the ring called 7 h 17 m from 12:34 AM). A ring reads lying still
-     as sleep, so it starts the night early and never sees how long falling asleep took. Heart rate shows it: it keeps
-     falling until sleep really starts. So the night is counted from the first of two readings in a row within 10 beats
-     of the night's lowest half hour (looked for in the first two hours), and the ring's sleep before that counts as falling asleep (fall, in minutes),
-     taken from its light sleep first. That needs the ring's log every 10 minutes or more often; with a sparser log
-     fall is null (unknown) and nothing is moved.
+  /* The ring's night, corrected for what a ring misses (since December 19, 2026, when a watch worn the same night
+     showed the difference). A ring reads lying still as sleep, so it starts the night early and never sees how long
+     falling asleep took. Heart rate shows it: it keeps falling until sleep really starts. So the night is counted from
+     the first of two readings in a row within 10 beats of the night's lowest half hour (looked for in the first two
+     hours), and the ring's sleep before that counts as falling asleep (fall, in minutes), taken from its light sleep
+     first. That needs the ring's log every 10 minutes or more often; with a sparser log fall is null (unknown) and
+     nothing is moved.
      fellAt: when sleep began (minutes from this day's midnight), actual: minutes asleep, deepA and remA: the same
      after the move. start, asleep, deep and rem stay the ring's own, for its timeline. */
   const FALL_NEAR = 10, FALL_MOST = 120;
@@ -255,7 +291,7 @@
     hrSet: null,           // { enabled, minutes }
     o2Set: null,           // { enabled }: whether the ring measures blood oxygen by itself (false: it didn't answer)
     hrvSet: null, stressSet: null, tempSet: null,     // the same for HRV, stress and skin temperature
-    ringFields: [],        // which of LATER_FIELDS The Landing's morning run takes (meta/config.ringFields)
+    ringFields: [],        // which of LATER_FIELDS and NIGHT_EXTRA The Landing's morning run takes (meta/config.ringFields)
     kept: null,            // at this opening, Chrome had the ring ('yes'), didn't ('no'), or can't look rings up ('off')
     lookedUp: null,        // how many rings Chrome said it remembers for this app at opening
     viaList: false,        // the remembered ring couldn't be reached: Connect opens Chrome's list (which looks for it)
@@ -529,7 +565,8 @@
     if (n.kind === R.NOTE.ACTIVITY) {
       if (n.steps > 100000 || n.meters > 150000 || n.kcal > 10000) return;      // not a day's walking: misread, so ignore it
       rec(todayS()).tot = { steps: n.steps, meters: n.meters, kcal: n.kcal, at: Date.now() };
-      save(); if (S.sel === todayS()) renderStats();
+      save(); renderWeek();
+      if (S.sel === todayS()) { if ($('stats').hidden) renderDay(); else renderStats(); }      // the day's first steps bring its tiles out
       return;
     }
     if ((n.kind === R.NOTE.NEW_HR || n.kind === R.NOTE.NEW_STEPS) && !L.on && Date.now() - S.lastSync > 10 * 60000) {
@@ -625,10 +662,13 @@
   /* Skin temperature, two readings an hour, for the days the ring keeps. */
   async function readTemp() {
     const p = await askBig(R.BIG.TEMP, 6000);
-    S.tempRead = { at: Date.now(), bytes: p ? p.length : 0 };
+    const days = p ? R.tempDays(p) : [];
+    /* for "Copy the details for Claude": how long the answer was, how many days it gave, and how it begins (its header
+       and the first day's two leading numbers, no readings), so a ring laid out another way can be worked out */
+    S.tempRead = { at: Date.now(), bytes: p ? p.length : 0, days: days.length, head: p ? R.hex(p.slice(0, 8)) : '' };
     if (!p) return false;
     const t = todayS();
-    R.tempDays(p).forEach(d => { if (d.halves.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).temp = d.halves; });
+    days.forEach(d => { if (d.halves.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).temp = d.halves; });
     return true;
   }
   /* The blood oxygen the ring measured by itself, an hour at a time. */
@@ -822,7 +862,11 @@
     const o2 = (Array.isArray(x.o2h) ? x.o2h : []).map(h => [h[0] * 60 + 30, Math.round((h[1] + h[2]) / 2)]).concat(Array.isArray(x.spo2) ? x.spo2.slice(-24) : []);
     if (o2.length) d.spo2 = o2.sort((a, b) => a[0] - b[0]).slice(-48);
     /* sleep, HRV, stress and skin temperature, once the morning run takes them (minutes from this day's midnight) */
-    if (can('sleep') && m.sleep) d.sleep = { start: m.sleep.fellAt, end: m.sleep.end, asleep: m.sleep.actual, deep: m.sleep.deepA, light: m.sleep.lightA != null ? m.sleep.lightA : m.sleep.light, rem: m.sleep.remA, awake: m.sleep.awake, fall: m.sleep.fall, ringStart: m.sleep.start };
+    if (can('sleep') && m.sleep) {
+      d.sleep = { start: m.sleep.fellAt, end: m.sleep.end, asleep: m.sleep.actual, deep: m.sleep.deepA, light: m.sleep.lightA != null ? m.sleep.lightA : m.sleep.light, rem: m.sleep.remA, awake: m.sleep.awake };
+      /* when the ring couldn't tell how long falling asleep took, that number is left out: an empty one is refused */
+      if (can(NIGHT_EXTRA)) { d.sleep.ringStart = m.sleep.start; if (m.sleep.fall != null) d.sleep.fall = m.sleep.fall; }
+    }
     const halves = (a, lo, hi) => (Array.isArray(a) ? a : []).slice(0, 48).map((v, i) => [i * 30, v]).filter(q => q[1] >= lo && q[1] <= hi);
     if (can('hrv') && halves(x.hrv, 5, 250).length) d.hrv = halves(x.hrv, 5, 250);
     if (can('stress') && halves(x.stress, 1, 100).length) d.stress = halves(x.stress, 1, 100);
@@ -836,7 +880,7 @@
   async function readFields(db) {
     try {
       const c = (await db.doc('meta/config').get()).data() || {};
-      S.ringFields = Array.isArray(c.ringFields) ? LATER_FIELDS.filter(k => c.ringFields.indexOf(k) >= 0) : [];
+      S.ringFields = Array.isArray(c.ringFields) ? LATER_FIELDS.concat(NIGHT_EXTRA).filter(k => c.ringFields.indexOf(k) >= 0) : [];
     } catch (e) { /* keep what was known */ }
   }
   let sending = false;
@@ -866,7 +910,7 @@
   }
 
   /* ---------- drawing ---------- */
-  function render() { renderTop(); renderPrep(); renderChecks(); renderDay(); renderWeek(); renderRing(); renderClaude(); renderDetails(); }
+  function render() { harbor(); renderTop(); renderPrep(); renderChecks(); renderDay(); renderWeek(); renderRing(); renderClaude(); renderDetails(); }
 
   /* Before a ring's first good connection, and whenever the chooser closes with no ring: the three things that keep
      a ring out of Chrome's list. */
@@ -883,6 +927,8 @@
     const big = fresh ? L.value : (L.value && now - L.valueAt < (L.on ? 60000 : 600000) ? L.value : null);
     n.firstChild.nodeValue = big ? String(big) : '--';
     n.classList.toggle('stale', !fresh);
+    n.classList.toggle('none', !big);
+    $('readout').hidden = !big && !ready;      // no ring and no number yet: no big empty space
     let what = 'Not connected';
     if (S.locked) what = 'Locked';
     else if (S.state === 'connecting') what = 'Connecting…';
@@ -896,13 +942,19 @@
     else if (ready) what = 'Connected';
     $('what').textContent = what;
     $('beat').hidden = !fresh;
-    const b = S.battery;
-    $('batt').textContent = b && ready ? 'Ring battery ' + b.level + '%' + (b.charging ? ', charging' : '') : '';
+    $('state').classList.toggle('live', !!fresh);
+    const b = ready && S.battery, bt = $('batt'), charge = b ? b.level + '%' + (b.charging ? ', charging' : '') : '';
+    if (bt.dataset.shows !== charge) {
+      bt.dataset.shows = charge; bt.textContent = '';
+      if (b) { bt.appendChild(icon(b.charging ? 'bolt' : 'batt', 'i')); bt.appendChild(el('span', 'vh', 'Ring battery ')); bt.appendChild(document.createTextNode(charge)); }
+      bt.hidden = !b;
+    }
     $('bConnect').hidden = S.locked || ready || S.state === 'connecting';
     $('bConnect').disabled = S.state === 'connecting';
     $('bAll').hidden = S.locked || ready || S.state === 'connecting' || !hasBt();
+    $('taps').hidden = !ready;
     ['bLive', 'bSpo2', 'bFind'].forEach(id => { $(id).hidden = !ready; $(id).disabled = S.syncing || O.on; });
-    $('bLive').textContent = L.on ? 'Stop live' : 'Live heart rate';
+    $('liveT').textContent = L.on ? 'Stop live' : 'Live heart rate';
     $('bLive').classList.toggle('act', !L.on);
     $('bLive').setAttribute('aria-pressed', L.on ? 'true' : 'false');
     $('hrEvery').disabled = $('bHrSet').disabled = $('bWeek').disabled = !ready || S.syncing;
@@ -936,22 +988,30 @@
     });
   }
 
-  function stat(label, value, unit) { const d = el('div', 'stat'); const b = el('b', null, value); if (unit) b.appendChild(el('small', null, ' ' + unit)); d.appendChild(b); d.appendChild(el('span', null, label)); return d; }
+  /* One number of the day: what it is, the number, and a few words that help to read it. */
+  function stat(pic, hue, label, value, unit, beside) {
+    const d = el('div', 'stat'), b = el('b'); b.appendChild(el('span', null, value));
+    if (unit) { if (unit !== '%') b.appendChild(document.createTextNode(' ')); b.appendChild(el('small', null, unit)); }
+    d.appendChild(tile(pic, hue)); d.appendChild(el('p', null, label)); d.appendChild(b);
+    if (beside) d.appendChild(el('p', null, beside));
+    return d;
+  }
   function renderStats() {
     const m = summary(S.sel);
     const box = $('stats'); box.textContent = '';
-    box.appendChild(stat('Resting', m.rest != null ? String(m.rest) : '–', m.rest != null ? 'bpm' : ''));
-    box.appendChild(stat('Low to high', m.low != null ? m.low + '–' + m.high : '–', m.low != null ? 'bpm' : ''));
-    box.appendChild(stat('Steps', comma(m.steps)));
-    box.appendChild(stat('Miles', m.meters ? toMiles(m.meters).toFixed(1) : '0'));
-    box.appendChild(stat('Calories', comma(m.kcal || 0), 'kcal'));
-    if (m.o2) box.appendChild(stat(m.o2.low < m.o2.high ? 'Blood oxygen, ' + m.o2.low + '–' + m.o2.high + '%' : 'Blood oxygen', String(m.o2.avg), '%'));
-    if (m.hrv) box.appendChild(stat(m.hrv.night ? 'HRV, overnight' : 'HRV', String(m.hrv.avg), 'ms'));
-    if (m.stress) box.appendChild(stat('Stress, lower is calmer', String(m.stress.avg), 'of 100'));
+    const mid = pick => usual(S.sel, pick).mid;
+    const beside = pick => { const u = mid(pick); return u != null ? 'usual ' + Math.round(u) : ''; };      // once there is a usual
+    const add = (...a) => box.appendChild(stat(...a));
+    add('heart', 'rose', 'Resting', m.rest != null ? String(m.rest) : '–', m.rest != null ? 'bpm' : '', m.rest != null ? beside(x => x.rest) : '');
+    add('pulse', 'rose', 'Low to high', m.low != null ? m.low + '–' + m.high : '–', m.low != null ? 'bpm' : '');
+    add('steps', 'green', 'Steps', comma(m.steps), '', toMiles(m.meters) >= 0.05 ? toMiles(m.meters).toFixed(1) + ' miles' : '');
+    add('flame', 'coral', 'Calories', comma(m.kcal || 0), 'kcal');
+    if (m.o2) add('drop', 'blue', 'Blood oxygen', String(m.o2.avg), '%', m.o2.low < m.o2.high ? m.o2.low + '–' + m.o2.high + '%' : '');
+    if (m.hrv) add('wave', 'violet', m.hrv.night ? 'HRV, overnight' : 'HRV', String(m.hrv.avg), 'ms', m.hrv.night ? beside(x => (x.hrv && x.hrv.night ? x.hrv.avg : null)) : '');
+    if (m.stress) add('gauge', 'teal', 'Stress', String(m.stress.avg), 'of 100', 'lower is calmer');
     if (m.temp) {
-      const u = usual(S.sel, x => (x.temp ? x.temp.avg : null));
-      const d = u.mid != null ? toF(m.temp.avg) - toF(u.mid) : null;
-      box.appendChild(stat('Skin, overnight' + (d != null ? ', ' + (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1) + ' vs usual' : ''), toF(m.temp.avg).toFixed(1), '°F'));
+      const u = mid(x => (x.temp ? x.temp.avg : null)), off = u != null ? Math.round((toF(m.temp.avg) - toF(u)) * 10) / 10 : null;
+      add('therm', 'amber', 'Skin, overnight', toF(m.temp.avg).toFixed(1), '°F', off == null ? '' : off === 0 ? 'your usual' : Math.abs(off).toFixed(1) + (off > 0 ? ' above usual' : ' below usual'));
     }
   }
   /* A night off this ring's usual, said plainly: the heading, each change, and what to make of them. The Landing's
@@ -984,19 +1044,39 @@
     $('learnNote').hidden = !learning;
     if (learning) $('learnNote').textContent = 'Health is learning your usual: ' + g.learning + ' of ' + USUAL_NIGHTS + ' nights so far. After that it tells you when a night is off your usual.';
   }
+  /* The last seven days, one to tap. The same buttons stay in place, so a tap never loses its spot. */
+  function renderStrip() {
+    const box = $('week7'), t = todayS();
+    while (box.children.length < 7) {
+      const b = el('button'); b.type = 'button'; b.appendChild(el('small')); b.appendChild(el('b'));
+      b.addEventListener('click', () => showDay(b.dataset.day));
+      box.appendChild(b);
+    }
+    Array.from(box.children).forEach((b, i) => {
+      const s = addDays(t, i - 6), d = dateOf(s);
+      b.dataset.day = s; b.firstChild.textContent = WD[d.getDay()]; b.lastChild.textContent = d.getDate();
+      b.setAttribute('aria-label', dayName(s)); b.setAttribute('aria-pressed', s === S.sel ? 'true' : 'false');
+      b.classList.toggle('bare', !summary(s).any);
+    });
+  }
+  function showDay(s) { S.sel = s; S.pinned = s !== todayS(); renderDay(); renderWeek(); }
   function renderDay() {
     const s = S.sel, m = summary(s), x = H.days[s] || {};
-    $('dayH').textContent = dayName(s);
-    renderStats();
-    const bits = [];
-    if (x.hr) bits.push('Heart rate logged every ' + m.range + ' minutes');
-    if (x.read) bits.push('read from the ring ' + whenText(x.read));
-    if (m.rest != null) bits.push('resting is the lowest half hour of the log');
-    if (!x.hr && s === todayS() && S.hrSet && S.hrSet.enabled === false) bits.push('The ring isn\'t logging heart rate on its own. Turn it on under The ring, below');
-    if (m.o2 && x.o2h && x.o2h.length) bits.push('blood oxygen includes the ring\'s own checks, mostly at night');
-    if (m.temp) bits.push('skin temperature is your finger\'s, a few degrees cooler than inside you, so the change from your usual matters more than the number');
-    if (!m.any) bits.push(B.ready ? 'Nothing from the ring for this day yet' : 'Connect your ring to fill this in');
-    $('dayNote').textContent = bits.length ? bits.join(' · ') + '.' : '';
+    $('dayH').textContent = $('chartDay').textContent = dayName(s);
+    renderStrip(); renderStats();
+    /* what is news stays in sight; what the numbers mean is read once, so it is folded away */
+    const now = [], how = [];
+    if (x.read) now.push('Read from the ring ' + whenText(x.read) + '.');
+    if (!x.hr && s === todayS() && S.hrSet && S.hrSet.enabled === false) now.push('The ring isn\'t logging heart rate on its own. Turn it on in Ring settings, below.');
+    if (!m.any) now.push(B.ready ? 'Nothing from the ring for this day yet.' : 'Connect your ring to fill this in.');
+    if (x.hr) how.push('The ring logs your heart rate every ' + m.every + ' minutes.');
+    if (m.rest != null) how.push('Resting is the lowest half hour of that log.');
+    if (m.o2 && x.o2h && x.o2h.length) how.push('Blood oxygen includes the ring\'s own checks, mostly at night.');
+    if (m.hrv) how.push('HRV is how much the time between heartbeats varies. Higher than your usual usually means well rested.');
+    if (m.temp) how.push('Skin temperature is your finger\'s, a few degrees cooler than inside you, so the change from your usual matters more than the number.');
+    $('dayNote').textContent = now.join(' '); $('dayNote').hidden = !now.length;
+    $('dayHow').textContent = how.join(' '); $('howBox').hidden = !how.length;
+    $('stats').hidden = $('chartSec').hidden = !m.any;      // a day with nothing in it says so, with no dashes or empty charts
     renderLook(); renderSleep(); drawDay(); drawSteps(); renderTable();
   }
 
@@ -1018,20 +1098,30 @@
       SL.parts = []; return;
     }
     $('sleepTotal').textContent = durText(m.actual);
-    $('sleepSpan').textContent = 'asleep, ' + clockText((m.fellAt + 1440) % 1440) + ' to ' + clockText(m.end) +
-      (m.fall ? ' (the ring said ' + clockText((m.start + 1440) % 1440) + '; ' + durText(m.fall) + ' falling asleep)' : '');
+    $('sleepSpan').textContent = whole('asleep, ' + clockText((m.fellAt + 1440) % 1440) + ' to ' + clockText(m.end) +
+      (m.fall ? ' (the ring said ' + clockText((m.start + 1440) % 1440) + '; ' + durText(m.fall) + ' falling asleep)' : ''));
     const key = $('sleepKey'); key.textContent = '';
     STAGES.slice().reverse().forEach(st => {
       const sp = el('span'); sp.appendChild(el('i', 'key k-' + st[0]));
-      sp.appendChild(document.createTextNode(st[1] + ' ' + durText(m[st[0]])));
+      sp.appendChild(document.createTextNode(st[1] + ' ')); sp.appendChild(el('b', null, durText(m[st[0]])));
       key.appendChild(sp);
     });
     /* the night's score, what it was made of, and how steady bedtime has been */
     const sc = sleepScore(s), sb = $('sleepScore'), bits = [];
     sb.textContent = '';
     if (sc) {
-      sb.appendChild(el('b', null, 'Sleep score ' + sc.score));
-      sb.appendChild(document.createTextNode(', ' + scoreWord(sc.score) + '. ' + scoreParts(sc) + '.'));
+      const top = el('div', 'score-h', 'Sleep score '), list = el('dl', 'meters');
+      top.appendChild(el('b', null, String(sc.score))); top.appendChild(document.createTextNode(' ')); top.appendChild(el('span', null, scoreWord(sc.score)));
+      scoreParts(sc).forEach(q => {
+        const row = el('div'), bar = el('i'), of = el('dd');
+        bar.style.setProperty('--of', Math.round(q[1] / q[2] * 100) + '%');
+        of.appendChild(bar); of.appendChild(el('span', null, q[1] + ' of ' + q[2]));
+        row.appendChild(el('dt', null, q[0])); row.appendChild(of);
+        list.appendChild(row);
+      });
+      sb.appendChild(top); sb.appendChild(list);
+      if (sc.fallMin == null) sb.appendChild(el('p', 'meta', 'The ring couldn\'t tell how long falling asleep took, so that part counts half.' +
+        (summary(s).every > 10 ? ' Checking your heart rate every 10 minutes, in Ring settings, would show it.' : '')));
       if (sc.early != null) {
         const e = Math.round(sc.early), by = Math.abs(e) < 60 ? Math.abs(e) + ' minutes' : durText(Math.abs(e));
         bits.push(Math.abs(e) < 15 ? 'You fell asleep close to your usual time.' : 'You fell asleep ' + by + (e > 0 ? ' earlier' : ' later') + ' than usual.');
@@ -1040,7 +1130,7 @@
     sb.hidden = !sc;
     const week = bedWeek(s);
     if (week) bits.push(week);
-    $('sleepSteady').textContent = bits.join(' ');
+    $('sleepSteady').textContent = whole(bits.join(' '));
     $('sleepSteady').hidden = !bits.length;
     drawSleep(m);
   }
@@ -1048,8 +1138,8 @@
   /* ---------- the sleep score ----------
      The same score The Landing's Health card shows (page.js, sleepScoreOf), worked out the same way from the same
      nights. Since December 19, 2026 it is built like Samsung Health's, from the five parts Samsung names, so it lines
-     up with Josh's Galaxy Watch (Samsung doesn't publish its weights; these give 70 for the watch's numbers of Dec 19,
-     the 70 Samsung gave):
+     up with a Galaxy Watch worn the same night (Samsung doesn't publish its weights; these were fitted to one such
+     night):
      - actual sleep time, 40 points: all of them from 7 h 45 m asleep, none at 4 hours or less;
      - deep sleep, 15: all of them at a fifth of the night or more;
      - REM sleep, 15: all of them at a fifth of the night or more;
@@ -1070,8 +1160,7 @@
     const fall = n.fall == null ? 10 : share(20, 1 - (n.fall - 15) / 60);
     return { score: hours + deep + rem + wake + fall, hours: hours, deep: deep, rem: rem, wake: wake, fall: fall, fallMin: n.fall };
   }
-  const scoreParts = p => 'Sleep time ' + p.hours + ' of 40, ' + (p.fallMin == null ? 'falling asleep ' + p.fall + ' of 20 (the ring couldn\'t tell)' : 'falling asleep ' + p.fall + ' of 20') +
-    ', deep ' + p.deep + ' of 15, REM ' + p.rem + ' of 15, awake ' + p.wake + ' of 10';
+  const scoreParts = p => [['Sleep time', p.hours, 40], ['Falling asleep', p.fall, 20], ['Deep', p.deep, 15], ['REM', p.rem, 15], ['Awake', p.wake, 10]];
   const SCORE_BEFORE = 3;   // nights before one, to know when he usually falls asleep
   function sleepScore(s) {
     const m = nightOf(s);
@@ -1104,8 +1193,8 @@
       const t = sv('text', { x: 0, y: padT + i * row + row / 2 + 4, class: 'chart-t' }); t.textContent = st[1]; svg.appendChild(t);
       svg.appendChild(sv('line', { x1: padL, x2: w - padR, y1: padT + i * row + row / 2 + 0.5, y2: padT + i * row + row / 2 + 0.5, class: 'chart-g' }));
     });
-    // whole hours along the bottom, every hour or every two
-    const every = span > 8 * 60 ? 120 : 60;
+    // whole hours along the bottom, as many as fit
+    const every = [60, 120, 180, 240].find(e => e / span * (w - padL - padR) >= 50) || 360;
     for (let t = Math.ceil(m.start / every) * every; t <= m.end; t += every) {
       const lx = X(t);
       if (lx < padL + 14 || lx > w - padR - 14) continue;
@@ -1135,26 +1224,39 @@
   }
   const sleepAt = px => { const min = SL.start + ((px - SL.padL) / (SL.w - SL.padL - SL.padR)) * SL.span; return SL.parts.findIndex(p => min >= p[1] && min < p[1] + p[2]); };
 
+  /* The week side by side: a day to a row, one number to a column, each column under its icon, so a night or a number
+     off the others stands out. A tap opens that day, where the rest of its numbers are. */
+  const WEEK = [['moon', 'violet', 'Slept', m => (m.sleep ? durText(m.sleep.actual) : '')], ['star', 'violet', 'Score', (m, sc) => (sc ? String(sc.score) : '')],
+    ['heart', 'rose', 'Resting', m => (m.rest != null ? String(m.rest) : '')], ['wave', 'violet', 'HRV', m => (m.hrv ? String(m.hrv.avg) : '')], ['steps', 'green', 'Steps', m => (m.steps ? comma(m.steps) : '')]];
   function renderWeek() {
-    const box = $('days');
-    if (box.contains(document.activeElement) && box.dataset.day === todayS()) { box.dataset.later = '1'; return; }   // not under a finger
-    box.dataset.day = todayS(); box.dataset.later = ''; box.textContent = '';
-    const t = todayS();
-    for (let i = 0; i < 7; i++) {
-      const s = addDays(t, -i), m = summary(s), sc = m.sleep ? sleepScore(s) : null;
-      const b = el('button', 'drow' + (s === S.sel ? ' on' : ''));
-      b.type = 'button'; b.setAttribute('aria-pressed', s === S.sel ? 'true' : 'false');
-      b.appendChild(el('span', 'dn', dayName(s)));
-      b.appendChild(el('span', 'dv', (m.n ? (m.rest != null ? 'Resting ' + m.rest + ' · ' : '') + m.low + '–' + m.high + ' bpm' : 'No heart rate') +
-        (m.sleep ? ' · slept ' + durText(m.sleep.actual) + (sc ? ', score ' + sc.score : '') : '') +
-        (m.hrv ? ' · HRV ' + m.hrv.avg : '') + (m.stress ? ' · stress ' + m.stress.avg : '') + (m.temp ? ' · skin ' + toF(m.temp.avg).toFixed(1) + ' °F' : '')));
-      b.appendChild(el('span', 'ds', m.steps ? comma(m.steps) + ' steps' : ''));
-      b.addEventListener('click', ev => {
-        S.sel = s; S.pinned = s !== todayS(); renderDay(); b.blur(); renderWeek();
-        if (ev.detail === 0) { const on = $('days').querySelector('.drow.on'); if (on) on.focus(); }   // chosen with the keyboard: keep its place
+    const box = $('days'), week = Array.from({ length: 7 }, (_, i) => addDays(todayS(), -i));
+    if (!box.children.length) {
+      const head = el('div', 'dhead');
+      head.setAttribute('aria-hidden', 'true'); head.appendChild(el('span'));
+      WEEK.forEach(c => { const h = el('span', 'hue-' + c[1]); h.appendChild(icon(c[0], 'i')); h.appendChild(document.createTextNode(c[2])); head.appendChild(h); });
+      box.appendChild(head);
+      week.forEach(() => {
+        const b = el('button'); b.type = 'button';
+        b.appendChild(el('span', 'dn')); WEEK.forEach(() => b.appendChild(el('span')));
+        b.addEventListener('click', ev => {
+          showDay(b.dataset.day);
+          /* the day it shows is further up the page; the keyboard stays where it is */
+          if (ev.detail) $('daySec').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        });
+        box.appendChild(b);
       });
-      box.appendChild(b);
     }
+    $('week7').hidden = $('weekSec').hidden = !week.some(s => summary(s).any);
+    /* the same rows stay in place, so a tap never loses its row */
+    box.querySelectorAll('button').forEach((b, i) => {
+      const s = week[i], m = summary(s), sc = m.sleep ? sleepScore(s) : null, d = dateOf(s);
+      const cells = WEEK.map(c => c[3](m, sc));
+      b.dataset.day = s; b.className = 'drow' + (s === S.sel ? ' on' : ''); b.setAttribute('aria-pressed', s === S.sel ? 'true' : 'false');
+      b.firstChild.textContent = i ? WD[d.getDay()] + ' ' + d.getDate() : 'Today';
+      cells.forEach((v, k) => { const c = b.children[k + 1]; c.className = v ? '' : 'none'; c.textContent = v || '–'; });
+      const said = [cells[0] && 'slept ' + cells[0], cells[1] && 'score ' + cells[1], cells[2] && 'resting ' + cells[2], cells[3] && 'HRV ' + cells[3], cells[4] && cells[4] + ' steps'].filter(Boolean);
+      b.setAttribute('aria-label', dayName(s) + ': ' + (said.join(', ') || 'nothing from the ring'));
+    });
   }
 
   function renderRing() {
@@ -1234,7 +1336,7 @@
     $('claudeNote').textContent = S.claude === 'unlinked'
       ? 'This phone isn\'t linked to The Landing yet, so the ring\'s numbers stay on this phone. Open The Landing here and link this phone to send them to Claude.'
       : 'Each day\'s numbers go to Claude, sealed, with the rest of The Landing: the heart-rate log, resting heart rate, steps, distance, calories, and any live or blood oxygen readings' +
-        (S.ringFields.length === LATER_FIELDS.length ? ', with sleep, HRV, stress and skin temperature. '
+        (LATER_FIELDS.every(k => S.ringFields.indexOf(k) >= 0) ? ', with sleep, HRV, stress and skin temperature. '
           : '. Sleep, HRV, stress and skin temperature stay on this phone until the morning run is ready for them. ') + (sent ? 'Last sent ' + whenText(sent) + '.' : 'Nothing sent yet.');
   }
 
@@ -1247,9 +1349,9 @@
     if (S.services.length) line('Offers', S.services.join(', '));
     if (H.device.synced) line('Logs last read', whenText(H.device.synced));
     if (hasBt()) line('Remembering', rememberText());
-    if (S.log.length) { const d = el('details'); d.appendChild(el('summary', null, 'The last messages')); d.appendChild(el('pre', null, S.log.slice(-16).join('\n'))); box.appendChild(d); }
+    if (S.log.length) { const d = el('details', 'fold'); d.appendChild(el('summary', null, 'The last messages')); d.appendChild(el('pre', null, S.log.slice(-16).join('\n'))); box.appendChild(d); }
     const o = H.o2last;
-    if (o && Array.isArray(o.lines)) { const d = el('details'); d.appendChild(el('summary', null, 'The last blood oxygen try, ' + whenText(o.at))); d.appendChild(el('pre', null, o.lines.join('\n') || '(the ring sent nothing)')); box.appendChild(d); }
+    if (o && Array.isArray(o.lines)) { const d = el('details', 'fold'); d.appendChild(el('summary', null, 'The last blood oxygen try, ' + whenText(o.at))); d.appendChild(el('pre', null, o.lines.join('\n') || '(the ring sent nothing)')); box.appendChild(d); }
   }
   /* what Chrome did with the ring between openings, for the details and for Claude */
   function rememberText() {
@@ -1271,7 +1373,7 @@
       'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?') + (EMBED ? ' · opened over The Landing' : ''),
       'Remembering: ' + rememberText() + ' · watching for the ring: ' + (canWatch() || (typeof BluetoothDevice !== 'undefined' && 'watchAdvertisements' in BluetoothDevice.prototype) ? 'yes' : 'no'),
       'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + onOff(S.o2Set) + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
-      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature answer ' + S.tempRead.bytes + ' bytes)' : '') +
+      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature answer ' + S.tempRead.bytes + ' bytes, ' + S.tempRead.days + ' days read' + (S.tempRead.head ? ', begins ' + S.tempRead.head : '') + ')' : '') +
         ' · today: ' + counts(todayS()) + ' · sent to Claude: ' + (S.ringFields.length ? S.ringFields.join(', ') : 'not the newer ones yet'),
       'Last blood oxygen try: ' + (H.o2last ? whenText(H.o2last.at) + ', ' + (H.o2last.got && H.o2last.got.length ? 'readings ' + H.o2last.got.join(' ') : 'no reading' + (H.o2last.err ? ' (ring said not sitting right)' : '')) : 'none yet'),
       (H.o2last && H.o2last.lines ? H.o2last.lines.join('\n') : ''),
@@ -1289,9 +1391,9 @@
   }
 
   /* ---------- charts ---------- */
-  const W = id => Math.max(200, Math.round($(id).parentElement.getBoundingClientRect().width));
+  const W = (id, least) => Math.max(least || 200, Math.round($(id).parentElement.getBoundingClientRect().width));
   function niceTicks(lo, hi) {
-    const span = hi - lo, step = span > 80 ? 20 : span > 40 ? 10 : 5;
+    const span = hi - lo, step = span > 120 ? 40 : span > 50 ? 20 : 10;
     const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v);
     return out;
   }
@@ -1299,9 +1401,8 @@
   function drawTrace() {
     const svg = $('trace'); svg.textContent = '';
     const pts = L.trace;
-    const w = W('trace'), h = 84;
+    const w = W('trace', 60), h = 72;
     svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
-    svg.appendChild(sv('line', { x1: 0, x2: w, y1: h - 0.5, y2: h - 0.5, class: 'chart-g' }));
     if (pts.length < 2) return;
     const t1 = pts[pts.length - 1][0], span = Math.min(90000, Math.max(20000, t1 - pts[0][0])), t0 = t1 - span;
     let lo = Math.min.apply(null, pts.map(p => p[1])) - 4, hi = Math.max.apply(null, pts.map(p => p[1])) + 4;
@@ -1315,6 +1416,13 @@
 
   /* The day's heart rate: the ring's log as a line, live readings as dots. */
   const DC = { x: null, pts: [], spot: [], X: null, Y: null };
+  /* The hours under a day's chart, in the same places on both of them. */
+  function dayHours(svg, X, y) {
+    (X(6) - X(0) < 60 ? [0, 12, 24] : [0, 6, 12, 18, 24]).forEach(hr => {
+      const t = sv('text', { x: X(hr), y: y, 'text-anchor': hr === 0 ? 'start' : hr === 24 ? 'end' : 'middle', class: 'chart-t' });
+      t.textContent = hr === 12 ? 'noon' : hourText(hr); svg.appendChild(t);
+    });
+  }
   function drawDay() {
     const svg = $('dayChart'); svg.textContent = '';
     const m = summary(S.sel);
@@ -1324,23 +1432,21 @@
     let lo = vals.length ? Math.min.apply(null, vals) : 50, hi = vals.length ? Math.max.apply(null, vals) : 100;
     lo = Math.floor((lo - 5) / 10) * 10; hi = Math.ceil((hi + 5) / 10) * 10; if (hi - lo < 30) hi = lo + 30;
     const X = min => padL + (min / 1440) * (w - padL - padR), Y = v => padT + (1 - (v - lo) / (hi - lo)) * (h - padT - padB);
-    DC.X = X; DC.Y = Y; DC.pts = m.pts; DC.spot = m.spot; DC.range = m.range; DC.padL = padL; DC.w = w; DC.h = h; DC.padB = padB; DC.padT = padT;
+    DC.X = X; DC.Y = Y; DC.pts = m.pts; DC.spot = m.spot; DC.every = m.every; DC.padL = padL; DC.w = w; DC.h = h; DC.padB = padB; DC.padT = padT;
     niceTicks(lo, hi).forEach(v => {
       svg.appendChild(sv('line', { x1: padL, x2: w - padR, y1: Y(v), y2: Y(v), class: 'chart-g' }));
       const t = sv('text', { x: padL - 6, y: Y(v) + 4, 'text-anchor': 'end', class: 'chart-t' }); t.textContent = v; svg.appendChild(t);
     });
-    [0, 6, 12, 18, 24].forEach(hr => {
-      const t = sv('text', { x: X(hr * 60), y: h - 6, 'text-anchor': hr === 0 ? 'start' : hr === 24 ? 'end' : 'middle', class: 'chart-t' });
-      t.textContent = hr === 12 ? 'noon' : hourText(hr); svg.appendChild(t);
-    });
+    dayHours(svg, hr => X(hr * 60), h - 6);
     if (S.sel === todayS()) { const nx = X(minuteOf(new Date())); svg.appendChild(sv('line', { x1: nx, x2: nx, y1: padT, y2: h - padB, class: 'chart-now' })); }
-    // the log, broken where readings are missing
+    // the log, broken where readings are missing (three times as long without one as this ring usually goes)
+    const far = m.every * 3;
     let d = '', prev = null;
-    m.pts.forEach(p => { d += (prev !== null && p[0] - prev <= m.range * 3 ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1); prev = p[0]; });
+    m.pts.forEach(p => { d += (prev !== null && p[0] - prev <= far ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1); prev = p[0]; });
     if (d) svg.appendChild(sv('path', { d: d, class: 'chart-l s1' }));
     m.pts.forEach((p, i) => {        // lone readings would be invisible as a line
       const before = m.pts[i - 1], after = m.pts[i + 1];
-      if ((!before || p[0] - before[0] > m.range * 3) && (!after || after[0] - p[0] > m.range * 3)) svg.appendChild(sv('circle', { cx: X(p[0]), cy: Y(p[1]), r: 2.5, class: 'chart-pt s1' }));
+      if ((!before || p[0] - before[0] > far) && (!after || after[0] - p[0] > far)) svg.appendChild(sv('circle', { cx: X(p[0]), cy: Y(p[1]), r: 2.5, class: 'chart-pt s1' }));
     });
     m.spot.forEach(p => svg.appendChild(sv('circle', { cx: X(p[0]), cy: Y(p[1]), r: 4, class: 'chart-dot s2' })));
     DC.cross = sv('line', { x1: 0, x2: 0, y1: padT, y2: h - padB, class: 'chart-x', visibility: 'hidden' }); svg.appendChild(DC.cross);
@@ -1351,7 +1457,7 @@
     const tip = $('tipDay');
     if (min == null || (!DC.pts.length && !DC.spot.length)) { tip.hidden = true; DC.at = null; if (DC.cross) DC.cross.setAttribute('visibility', 'hidden'); return; }
     const near = (list, span) => { let best = null; list.forEach(p => { if (Math.abs(p[0] - min) <= span && (!best || Math.abs(p[0] - min) < Math.abs(best[0] - min))) best = p; }); return best; };
-    const a = near(DC.pts, Math.max(DC.range, 10)), b = near(DC.spot, 10);
+    const a = near(DC.pts, Math.max(DC.every, 10)), b = near(DC.spot, 10);
     const at = a && b ? (Math.abs(a[0] - min) <= Math.abs(b[0] - min) ? a[0] : b[0]) : a ? a[0] : b ? b[0] : min;
     DC.at = at;
     DC.cross.setAttribute('x1', DC.X(at)); DC.cross.setAttribute('x2', DC.X(at)); DC.cross.setAttribute('visibility', 'visible');
@@ -1383,7 +1489,7 @@
     svg.appendChild(sv('line', { x1: padL, x2: w - padR, y1: Y(0) + 0.5, y2: Y(0) + 0.5, class: 'chart-g' }));
     const t = sv('text', { x: padL - 6, y: Y(top) + 4, 'text-anchor': 'end', class: 'chart-t' }); t.textContent = top >= 10000 ? (top / 1000) + 'K' : comma(top); svg.appendChild(t);
     svg.appendChild(sv('line', { x1: padL, x2: w - padR, y1: Y(top), y2: Y(top), class: 'chart-g' }));
-    [0, 6, 12, 18].forEach(hr => { const l = sv('text', { x: padL + hr * slot + slot / 2, y: h - 6, 'text-anchor': 'middle', class: 'chart-t' }); l.textContent = hr === 12 ? 'noon' : hourText(hr); svg.appendChild(l); });
+    dayHours(svg, hr => padL + hr * slot, h - 6);
     steps.forEach((v, i) => {
       if (!v) { SC.bars.push(null); return; }
       const x0 = padL + i * slot + (slot - bw) / 2, y0 = Y(v), y1 = Y(0), r = Math.min(4, bw / 2, y1 - y0);
@@ -1442,7 +1548,9 @@
       any = true;
       const tr = el('tr');
       tr.appendChild(el('th', null, hourText(hr)));
-      tr.appendChild(el('td', null, v.length ? Math.min.apply(null, v) + '–' + Math.max.apply(null, v) + ' (avg ' + Math.round(sum(v) / v.length) + ')' : '–'));
+      const hc = el('td', null, v.length ? String(Math.round(sum(v) / v.length)) : '–'), lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
+      if (lo < hi) { hc.appendChild(document.createTextNode(' ')); hc.appendChild(el('small', null, lo + '–' + hi)); }
+      tr.appendChild(hc);
       tr.appendChild(el('td', null, st ? comma(st) : '–'));
       if (cols[2][1]) tr.appendChild(el('td', null, sc == null ? '–' : String(sc)));
       if (cols[3][1]) tr.appendChild(el('td', null, hv == null ? '–' : String(hv)));
