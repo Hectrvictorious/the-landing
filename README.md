@@ -83,8 +83,25 @@ simply early; after 9, plainly, in red) and offers Check now. Check in has a Hea
   newest edition isn't today's, and that Check in always has a Health card.
 - `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
   and the real tool, both ways, including what is refused.
+- `tools/edition_watch.py` — the missing-edition alert (below): whether today's edition went out, and what to say if it
+  didn't. `tools/test_edition_watch.py` checks it over thousands of pretend mornings and the real ones of December 2026.
 - `tools/look.py` — pictures of the main page with a pretend week (nothing real): every view, light and dark, at a
   phone's size, and the harbor at the top through a day and a year (see The look).
+
+## The missing-edition alert
+
+On two mornings in December 2026 no edition went out, and nothing said so until the app was opened. So a second, much
+smaller scheduled task looks each morning at 8:44, New York time. It runs in the cloud and needs neither the daily run
+nor the owner's PC, because those are what had failed.
+
+- `tools/edition_watch.py` decides. It looks at the newest sealed edition on the `editions` branch (the time it was
+  sealed is in the clear, so this needs no key), and at whether the private page holds an edition for today.
+- When today's edition went out, the task ends without a word. When the daily run can't reach the PC or is on hold, it
+  says so at once, while there is still time to fix it by nine. Otherwise it keeps looking until nine, and then sends
+  one notification with the reason, as far as it can tell. After three mornings in a row it stays quiet until an
+  edition goes out again.
+- The words are fixed in the script and general, because they show on a lock screen. Nothing from the page goes in.
+- GitHub's own timer can't do this job: it starts the half-hourly workflow only every few hours.
 
 ## The look
 
