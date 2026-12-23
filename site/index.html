@@ -8,7 +8,7 @@
 <meta name="description" content="One page for the day: the one thing, today, every part of life, and what's coming.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://ntfy.sh; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261223T132344">
+<meta name="landing-build" content="20261223T132804">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -436,6 +436,13 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .hlayer iframe { border: 0; width: 100%; height: 100%; display: block; background: var(--bg); }
 html.hl-open, html.hl-open body { overflow: hidden; }
 .ringmini { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+/* the morning read (page.js): one word for the morning after last night, and why, on the card and, until noon, on Today */
+.hw-read { background: var(--surface-2); border-radius: 14px; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 2px; font-family: var(--font-ui); font-size: 15px; line-height: 1.4; color: var(--ink-2); }
+.hw-read b, .mread b { font-family: var(--font-display); font-weight: 700; font-size: 24px; line-height: 1.2; color: var(--ink); }
+.mread { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; border: 0; border-radius: var(--round); background: var(--surface); box-shadow: var(--shadow); color: var(--ink-2); text-align: left; cursor: pointer; }
+.mread b { font-size: 20px; }
+.mread-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-family: var(--font-ui); font-size: 14.5px; line-height: 1.35; }
+.mread-go { flex: none; font-family: var(--font-display); font-weight: 600; font-size: 22px; line-height: 1; color: var(--muted); }
 /* the Health card's week (page.js): a plain sentence, then each number with its last seven days and his usual */
 .hw-head { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 21px; line-height: 1.25; color: var(--ink); }
 .hw-idea { margin: -6px 0 0; font-family: var(--font-ui); font-size: 15px; color: var(--ink-2); }
