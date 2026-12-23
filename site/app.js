@@ -5,10 +5,12 @@
    everything tapped since (the "ops"). Taps show at once and are saved here first.
 
    Editions and taps travel as sealed envelopes: AES-GCM with a key that exists only on the owner's devices and in
-   his private Claude page. The key comes in the link that set this device up, after the #, and that part of a link
-   never reaches a server. Each edition is read straight from the repository's "editions" branch on GitHub, where
-   the agent puts it; the site's sealed copy and the public relay (ntfy.sh) are the fallbacks. Taps leave through the
-   relay, at an address made from the key. GitHub and the relay hold only ciphertext.
+   the owner's private Claude page. The key comes in the link that set this device up, after the #, and that part of a
+   link never reaches a server. GitHub carries both ways. Each edition is read straight from the repository's
+   "editions" branch, where the agent puts it. Taps are handed to the site's own workflow, which keeps them and puts
+   them in the site's sealed copy, where the agent collects them (see "sending taps"). The public relay (ntfy.sh) is
+   only read: an edition comes that way when GitHub can't take it, and another of the owner's apps sends its taps
+   there. GitHub and the relay hold only ciphertext.
 
    Nothing personal is written in this file. */
 (() => {
@@ -25,9 +27,12 @@
   const RELAY = (TEST && TEST.relay) || 'https://ntfy.sh/';
   const ARCHIVE = (TEST && TEST.archive) || 'data/sync.json';
   const EDITION = (TEST && TEST.edition) || 'https://raw.githubusercontent.com/Hectrvictorious/the-landing/editions/edition.json';
+  const HANDOVER = 'https://api.github.com/repos/Hectrvictorious/the-landing/actions/workflows/site.yml/dispatches';
+  const KEY_FORM = 'https://github.com/settings/personal-access-tokens/new?description=Lets%20the%20phone%20app%20hand%20over%20its%20sealed%20taps&target_name=Hectrvictorious&expires_in=none&actions=write&name=';
   const LS = 'tl.';
   const CHUNK = 2700;                 // payload bytes per envelope, so each relay message stays under 4 KB
-  const DAY = 864e5;
+  const ROOM = 60000;                 // characters of sealed taps in one handover (GitHub takes 65,535)
+  const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
   const enc = new TextEncoder(), dec = new TextDecoder();
 
   /* ---------- small helpers ---------- */
@@ -47,18 +52,17 @@
   async function gunzip(u8) { const r = new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))); return new Uint8Array(await r.arrayBuffer()); }
 
   /* ---------- the key ---------- */
-  const K = { raw: null, key: null, fp: '', topic: '', topic2: '', check: '' };
+  const K = { raw: null, key: null, fp: '', topic: '', topic2: '' };
   async function setKey(raw) {
     const bytes = b64d(raw); if (bytes.length !== 32) throw new Error('bad key');
     K.key = await crypto.subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
     K.raw = raw;
     K.fp = (await sha256hex(bytes)).slice(0, 8);
+    /* The two relay addresses this app reads. The first was once written in the site's public settings, and another of
+       the owner's apps still sends its taps there. The second (December 2026) exists only where the key does and in the
+       site's locked GitHub secret; an edition that GitHub can't take comes there. */
     K.topic = 'tl' + (await sha256hex(enc.encode('topic:' + raw))).slice(0, 22);
-    /* The private address (December 2026). The first one above was also written in the site's public settings, so
-       taps move to this one, which exists only where the key does and in the site's locked GitHub secret. The site
-       shows it has the address by publishing this short check of it, never the address itself. */
     K.topic2 = 'tl' + (await sha256hex(enc.encode('relay2:' + raw))).slice(0, 30);
-    K.check = (await sha256hex(enc.encode('relay check:' + K.topic2))).slice(0, 16);
   }
   /* What an envelope says in the clear is bound to its contents, so nobody can relabel or reorder the parts. */
   const aadOf = e => enc.encode(['L1', e.fp, e.id, e.k, e.ts, e.g, e.i, e.n].join('|'));
@@ -78,18 +82,15 @@
 
   /* ---------- what this device holds ---------- */
   let BASE = null;       // the last edition that arrived: { sid, asOf, folded: [op ids], docs: { 'collection/id': {...} } }
-  let OPS = [];          // taps not yet folded into an edition: { id, ts, w: set|upd|del, p: path, d: data, mine }
-  let OUT = [];          // sealed envelopes waiting for a connection
+  let OPS = [];          // taps not yet folded into an edition: { id, ts, w: set|upd|del, p: path, d: data }, and for this device's own: mine, sent (when GitHub last took it), n (how many times), here (when the site's copy first showed it)
+  let GH = null;         // this device's GitHub key: { key, ok: when it last worked, no: { at, code } since GitHub turned it away }
   let SEEN = {};         // groups already opened: id -> when
   let DOCS = {};         // BASE.docs with OPS applied: what the page reads
   const PARTS = {};      // groups still arriving
   const BAD = {};        // groups that wouldn't open (kept for this visit only)
-  const SY = { lastOk: 0, lastTry: 0, backoff: 0, refused: 0, flushing: false, polling: false, archIds: null, resent: {}, err: '', moved: 0, resendAll: false };
-  /* Taps go to the private address once the site's copy shows it has that address too (until then nothing would keep
-     them past the relay's 12 hours), and to the first address before that. Both are read for two weeks after the
-     move, so nothing sent the old way is missed. */
-  const sendTo = () => (SY.moved ? K.topic2 : K.topic);
-  const readFrom = () => (SY.moved && Date.now() - SY.moved > 14 * DAY ? [K.topic2] : [K.topic2, K.topic]);
+  const SEALED = {};     // own taps sealed ahead of time, so they can leave the moment the app is put away
+  const GONE = {};       // taps let go since the app was opened
+  const SY = { lastOk: 0, polling: false, sending: false, tapped: 0, sentAt: 0, backoff: 0, refused: 0, heard: 0, copy: {}, copyAt: 0, trouble: null, noRoom: false, err: '' };
   const listeners = new Set();
 
   function merge(a, b) { Object.keys(b).forEach(k => { const v = b[k]; if (isObj(v) && isObj(a[k])) merge(a[k], v); else a[k] = clone(v); }); return a; }
@@ -98,18 +99,38 @@
     else if (o.w === 'upd') { if (docs[o.p]) merge(docs[o.p], o.d || {}); }
     else if (o.w === 'del') delete docs[o.p];
   }
+  /* Which taps this device still holds on to. A tap is let go when an edition says it is in, and one from another
+     device after two weeks in any case. One of this device's own never goes just for being old, sent or not: only when
+     the site's copy has shown it and an edition made at least a day after that is here, so a run has had it and only
+     the word of it was missed. A ring day is always sent whole, so the newest one replaces those before it. */
+  const wholeDay = o => o.mine && o.w === 'set' && o.p.lastIndexOf('ring/', 0) === 0;
+  function tidy() {
+    const folded = new Set((BASE && BASE.folded) || []), asOf = Date.parse((BASE && BASE.asOf) || '') || 0, now = Date.now(), newest = {};
+    OPS.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
+    OPS.forEach(o => { if (wholeDay(o)) newest[o.p] = o.id; });
+    OPS = OPS.filter(o => {
+      const past = now - o.ts > 14 * DAY && (!o.mine || (o.here && asOf > o.here + DAY));
+      if (!folded.has(o.id) && !past && (!wholeDay(o) || newest[o.p] === o.id)) return true;
+      GONE[o.id] = 1; delete SEALED[o.id]; return false;
+    });
+  }
   function rebuild() {
     const docs = clone((BASE && BASE.docs) || {});
-    const folded = new Set((BASE && BASE.folded) || []);
-    const old = Date.now() - 14 * DAY;      // an edition names the taps it has taken in for about a week; nothing waits longer than two
-    OPS = OPS.filter(o => !folded.has(o.id) && o.ts > old).sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
+    tidy();
     OPS.forEach(o => { try { applyOp(docs, o); } catch (e) { /* skip one bad op */ } });
     DOCS = docs;
   }
+  /* The app can be open twice on one device (its own window and a browser tab), each with the list in memory. So
+     before the list is written back, whatever the other one added is taken in. */
+  function saveOps() {
+    const have = new Set(OPS.map(o => o.id)), there = store.get('ops', []);
+    const more = Array.isArray(there) ? there.filter(o => isObj(o) && !have.has(o.id) && !GONE[o.id]) : [];
+    if (more.length) { OPS = OPS.concat(more); rebuild(); }
+    SY.noRoom = !store.set('ops', OPS);
+  }
   function save(what) {
     if (!what || what === 'base') { if (!store.set('base', BASE)) SY.err = 'This device is out of room to save the page.'; }
-    if (!what || what === 'ops') store.set('ops', OPS);
-    if (!what || what === 'out') store.set('out', OUT);
+    if (!what || what === 'ops') saveOps();
     if (!what || what === 'seen') store.set('seen', SEEN);
   }
   let noteT = 0;
@@ -123,11 +144,13 @@
     const seg = String(path).split('/');
     if ((seg.length % 2 === 0) !== even || !seg.every(s => PATH_OK.test(s) && s !== '.' && s !== '..')) throw new TypeError((even ? 'document' : 'collection') + ' path is not valid: ' + path);
   }
+  let lastTs = 0;
   function write(w, path, data) {
-    const o = { id: rid(12), ts: Date.now(), w: w, p: path, mine: true };
+    lastTs = Math.max(Date.now(), lastTs + 1);       // no two alike, because taps are put in order by it, here and at the agent
+    const o = { id: rid(12), ts: lastTs, w: w, p: path, mine: true };
     if (w !== 'del') o.d = clone(data);
-    applyOp(DOCS, o); OPS.push(o); save('ops'); notify();
-    queueOp(o);
+    applyOp(DOCS, o); OPS.push(o); tidy(); save('ops'); notify();
+    seal(o).then(sendSoon, sendSoon);
   }
   function docRef(path) {
     checkPath(path, true);
@@ -171,37 +194,110 @@
   }
   const db = { doc: docRef, collection: p => colRef(p) };
 
-  /* ---------- sending and receiving ---------- */
-  async function queueOp(o) {
-    try {
-      const envs = await sealGroup('o', enc.encode(JSON.stringify({ id: o.id, ts: o.ts, w: o.w, p: o.p, d: o.d })), o.id, o.ts);
-      envs.forEach(e => OUT.push(e)); save('out'); notify();
-      flushSoon();
-    } catch (e) { /* stays in OPS; keepAlive sends it again */ }
+  /* ---------- sending taps ----------
+     Since December 16, 2026 the relay turns away anything a web page posts, so taps go through GitHub, whose interface
+     answers any page that brings a key. Starting the site's workflow with the sealed taps as its input hands them over:
+     that job keeps them on the "taps" branch (tools/take_taps.py) and publishes them in the site's sealed copy. GitHub
+     says at once whether it took them, and a few minutes later the copy shows that they arrived. A tap stays in OPS
+     until an edition says the agent has it, so whatever goes wrong on the way, it is still here to go again. */
+  async function seal(o) {
+    if (!SEALED[o.id]) SEALED[o.id] = await sealGroup('o', enc.encode(JSON.stringify({ id: o.id, ts: o.ts, w: o.w, p: o.p, d: o.d })), o.id, o.ts);
+    return SEALED[o.id];
   }
-  let flushT = 0;
-  function flushSoon() { clearTimeout(flushT); flushT = setTimeout(flush, 400); }
-  /* The relay allows each network address so many messages. When it says "not now" (429), the outbox waits, a little
-     longer each time, and then tries again by itself. Nothing is lost meanwhile: the taps are saved on this device. */
-  const REFUSED_WAIT = [20000, 60000, 300000, 600000];
-  async function flush() {
-    if (SY.flushing || !OUT.length || !K.key) return;
-    if (Date.now() < SY.backoff) { clearTimeout(flushT); flushT = setTimeout(flush, SY.backoff - Date.now() + 300); return; }
-    SY.flushing = true;
-    try {
-      while (OUT.length) {
-        const r = await fetchT(RELAY + sendTo(), { method: 'POST', body: JSON.stringify(OUT[0]) }, 12000);
-        if (r.status === 429) {
-          const wait = REFUSED_WAIT[Math.min(SY.refused, REFUSED_WAIT.length - 1)]; SY.refused++;
-          SY.backoff = Date.now() + wait; clearTimeout(flushT); flushT = setTimeout(flush, wait + 300); break;
-        }
-        if (r.status >= 500) break;
-        SY.refused = 0;
-        OUT.shift(); save('out');
-      }
-    } catch (e) { /* no signal: the outbox keeps it for next time */ }
-    SY.flushing = false; notify();
+  const AGAIN = [20 * MIN, HOUR, 3 * HOUR];           // how long a tap GitHub took may be missing from the copy before it goes again
+  const HOLD_OFF = [MIN, 5 * MIN, 15 * MIN, HOUR];    // how long to wait when GitHub says not now
+  const APART = 2 * MIN;                              // while the app is in use, one handover at most in this time
+  const QUIET = 15000;                                // and only this long after the last tap, so a run of taps goes together
+  /* The agent turns away a tap older than so many days (15, unless the edition says otherwise), and it may miss a day.
+     Handing over one that is nearly that old could lose it, so it waits here until the agent takes older ones. So do
+     the taps on a document that only such a tap creates: without it they would be turned away as well. */
+  function tooOld(o, now) {
+    const old = x => now - x.ts > (((BASE && BASE.tapDays) || 15) - 2) * DAY;
+    return old(o) || OPS.some(x => x.mine && x.w === 'set' && x.p === o.p && x.ts < o.ts && old(x));
   }
+  function due(o, now) {
+    if (!o.mine || tooOld(o, now) || SY.copy[o.id]) return false;
+    return !o.sent || SY.copyAt > o.sent + AGAIN[Math.min(o.n || 1, AGAIN.length) - 1];
+  }
+  const lost = o => o.mine && !o.here && o.n > AGAIN.length && SY.copyAt > o.sent + AGAIN[0];      // GitHub took it time and again, and the copy never showed it
+  const waiting = () => { const now = Date.now(); return OPS.filter(o => o.mine && (!o.sent || due(o, now) || lost(o))); };
+  const refused = () => !!(GH && GH.no && (!GH.ok || Date.now() - GH.no.at > HOUR));      // a key that worked before gets an hour's doubt
+  function trouble(code) { SY.trouble = { at: SY.trouble ? SY.trouble.at : Date.now(), last: Date.now(), code: code }; store.set('trouble', SY.trouble); }
+  function calm() { SY.trouble = null; SY.refused = 0; SY.backoff = 0; store.del('trouble'); }
+  let sendT = 0;
+  const sendAt = () => Math.max(SY.tapped + QUIET, SY.sentAt + APART);
+  function sendSoon() {
+    clearTimeout(sendT); SY.tapped = Date.now();
+    if (document.hidden) deliver(); else sendT = setTimeout(deliver, sendAt() - Date.now());
+  }
+  async function deliver() {
+    if (SY.sending || !K.key || !GH) return;
+    if (Date.now() >= SY.backoff) {
+      SY.sending = true;
+      try { while (await handOver()) notify(); }
+      catch (e) { if (Date.now() - SY.heard < APART) trouble('silent'); }      // no signal, unless GitHub's other pages do answer
+      SY.sending = false; notify();
+    }
+    if (Date.now() < SY.backoff) { clearTimeout(sendT); sendT = setTimeout(deliver, SY.backoff - Date.now() + 300); }
+  }
+  /* One handover: as many due taps as fit, oldest first. True means there may be more to hand over. Nothing here waits
+     before the request when the taps are sealed already, so it still gets out as the app is being put away. */
+  async function handOver() {
+    const now = Date.now(), ids = new Set(), envs = [], gh = GH; let room = ROOM;
+    for (const o of OPS.slice()) {
+      if (!due(o, now)) continue;
+      const mine = SEALED[o.id] || await seal(o), size = JSON.stringify(JSON.stringify(mine)).length;
+      if (size > ROOM) continue;                      // too big to hand over at all; the agent would turn it away as well
+      if (size > room) break;
+      room -= size; ids.add(o.id); envs.push(...mine);
+    }
+    if (!ids.size) return false;
+    SY.sentAt = now;
+    const r = await fetchT(HANDOVER, {
+      method: 'POST', keepalive: document.hidden, credentials: 'omit',
+      headers: { Authorization: 'Bearer ' + gh.key, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'main', inputs: { taps: JSON.stringify(envs) } })
+    }, 20000);
+    if (!GH || GH.key !== gh.key) return !!GH;        // the key was changed meanwhile: what this one said no longer counts
+    if (r.ok) {
+      OPS.forEach(o => { if (ids.has(o.id)) { o.sent = Date.now(); o.n = (o.n || 0) + 1; delete SEALED[o.id]; } });
+      save('ops'); GH = { key: gh.key, ok: Date.now() }; store.set('gh', GH); calm();
+      return true;
+    }
+    let said = ''; try { said = String((await r.json()).message || ''); } catch (e) { /* no reason given */ }
+    const rest = (Number(r.headers.get('retry-after')) || 0) * 1000;
+    const busy = r.status === 429 || (r.status === 403 && (rest > 0 || r.headers.get('x-ratelimit-remaining') === '0' || /rate limit|abuse/i.test(said)));
+    const no = !busy && (r.status === 401 || r.status === 403 || r.status === 404);
+    if (no) { GH.no = { at: GH.no ? GH.no.at : Date.now(), code: r.status }; store.set('gh', GH); }
+    trouble(r.status);
+    SY.backoff = Date.now() + Math.max(rest, no ? HOUR : HOLD_OFF[Math.min(SY.refused, HOLD_OFF.length - 1)]); SY.refused++;
+    return false;
+  }
+  /* The GitHub key is pasted in once and stays on this device. Only the kind made for one repository is taken: the
+     older kind opens everything its owner has. Says what was wrong with it, or nothing. */
+  function takeKey(text) {
+    const m = /github_pat_[A-Za-z0-9_]{20,250}/.exec(String(text || ''));
+    if (!m) return /\bgh[a-z]_[A-Za-z0-9]{20,}/.test(String(text || '')) ? 'wide' : String(text || '').trim() ? 'other' : 'none';
+    GH = { key: m[0] }; store.set('gh', GH); store.del('later'); calm(); deliver();
+    return '';
+  }
+  /* Until December 2026 sealed taps also waited in an outbox of their own, and the app let go of its own taps after
+     two weeks, sent or not. Any that only the outbox still has, from the day the relay stopped taking them, come back. */
+  async function rescue() {
+    const out = store.get('out', null), groups = {};
+    if (Array.isArray(out)) out.forEach(e => { if (validEnv(e) && e.k === 'o' && e.ts > Date.UTC(2026, 11, 16, 16)) (groups[e.g] = groups[e.g] || {})[e.i] = e; });
+    for (const g of Object.keys(groups)) {
+      const parts = groups[g], n = Object.keys(parts).length;
+      if (n !== parts[Object.keys(parts)[0]].n || OPS.some(o => o.id === g)) continue;
+      try {
+        const bufs = []; for (let i = 0; i < n; i++) bufs.push(await openPart(parts[i]));
+        const o = JSON.parse(dec.decode(concat(bufs)));
+        if (validOp(o) && o.id === g) OPS.push({ id: o.id, ts: o.ts, w: o.w, p: o.p, d: o.d, mine: true });
+      } catch (e) { /* not one of ours */ }
+    }
+  }
+
+  /* ---------- receiving ---------- */
   const VALID_W = { set: 1, upd: 1, del: 1 };
   const validOp = o => isObj(o) && typeof o.id === 'string' && o.id.length <= 40 && Number.isFinite(o.ts) && VALID_W[o.w] === 1 && typeof o.p === 'string' && o.p.length < 300 && (o.w === 'del' || isObj(o.d));
   const validBase = b => isObj(b) && typeof b.sid === 'string' && typeof b.asOf === 'string' && isObj(b.docs) && (b.folded === undefined || Array.isArray(b.folded));
@@ -236,9 +332,9 @@
   }
   async function poll() {
     if (!K.key || SY.polling) return;
-    SY.polling = true; SY.lastTry = Date.now();
+    SY.polling = true;
     const envs = []; let heard = false;
-    for (const topic of readFrom()) {
+    for (const topic of [K.topic2, K.topic]) {
       try {
         const r = await fetchT(RELAY + topic + '/json?poll=1&since=12h', { cache: 'no-store' }, 15000);
         if (!r.ok) continue;
@@ -248,7 +344,6 @@
     }
     try { if (heard) { await ingest(envs); SY.lastOk = Date.now(); store.set('ok', SY.lastOk); } } catch (e) { /* keep what we have */ }
     SY.polling = false; notify();
-    flush();
   }
   /* The agent puts each new edition, sealed, on the repository's "editions" branch, and GitHub serves that file to
      anyone within about five minutes. Reading it there needs nothing else to happen first: not the site being
@@ -257,40 +352,38 @@
     if (!K.key) return;
     try {
       const r = await fetchT(EDITION, { cache: 'no-cache' }, 15000);
+      SY.heard = Date.now();                          // there is a connection, whatever the answer was
       if (!r.ok) return;
       const j = await r.json();
       await ingest(Array.isArray(j && j.events) ? j.events.filter(e => isObj(e) && e.k === 's') : []);
     } catch (e) { /* offline, or no edition yet */ }
   }
-  /* The relay forgets a message after about 12 hours, so the site keeps a sealed copy of the latest edition and the
-     recent taps. A tap of ours that copy is still missing three hours on goes out again, so it isn't lost. The copy
-     also says (as a short check) which address it keeps: when that is the private one, taps move there, and every tap
-     of ours it doesn't hold yet goes out again at once, on the new address. */
+  /* The site's sealed copy of the newest editions and the recent taps. The agent collects taps from it, so a tap of
+     ours that it shows has arrived. (With no signal the service worker answers with the copy it kept, and that one
+     says nothing about what is missing: hence copyAt only when the edition was reached a moment ago.) */
   async function loadArchive() {
     if (!K.key) return;
     try {
       const r = await fetchT(ARCHIVE, { cache: 'no-store' }, 15000);
       if (!r.ok) return;
       const j = await r.json(); const evs = Array.isArray(j && j.events) ? j.events : [];
-      if (!SY.moved && K.check && j && j.relay === K.check) { SY.moved = Date.now(); store.set('moved', SY.moved); SY.resendAll = true; notify(); }
-      SY.archIds = {}; evs.forEach(e => { if (e && typeof e.g === 'string') SY.archIds[e.g] = 1; });
+      const parts = {}, copy = {}; let news = false;
+      evs.forEach(e => { if (validEnv(e) && e.k === 'o') { (parts[e.g] = parts[e.g] || {})[e.i] = 1; if (Object.keys(parts[e.g]).length === e.n) copy[e.g] = 1; } });
+      SY.copy = copy; if (Date.now() - SY.heard < MIN) SY.copyAt = Date.now();
+      OPS.forEach(o => { if (o.mine && !o.here && copy[o.id]) { o.here = Date.now(); news = true; } });
+      if (news) { save('ops'); notify(); }
       await ingest(evs);
-      await keepAlive();
     } catch (e) { /* offline, or no copy yet */ }
   }
-  async function keepAlive() {
-    if (!SY.archIds) return;
-    const now = Date.now(); let added = false; const all = SY.resendAll; SY.resendAll = false;
-    for (const o of OPS) {
-      if (!o.mine || SY.archIds[o.id] || OUT.some(e => e.g === o.id)) continue;
-      if (!all && (now - o.ts < 3 * 36e5 || (SY.resent[o.id] && now - SY.resent[o.id] < 3 * 36e5))) continue;
-      SY.resent[o.id] = now;
-      try { (await sealGroup('o', enc.encode(JSON.stringify({ id: o.id, ts: o.ts, w: o.w, p: o.p, d: o.d })), o.id, o.ts)).forEach(e => OUT.push(e)); added = true; } catch (e) { /* try next time */ }
-    }
-    if (added) { save('out'); flushSoon(); }
-  }
   let syncing = null;
-  function sync() { if (!syncing) syncing = (async () => { await loadEdition(); await poll(); await loadArchive(); })().catch(() => {}).then(() => { syncing = null; }); return syncing; }
+  function sync() {
+    if (!syncing) syncing = (async () => {
+      await loadEdition(); await loadArchive();
+      if (Date.now() >= sendAt()) await deliver();
+      await poll();
+    })().catch(() => {}).then(() => { syncing = null; });
+    return syncing;
+  }
 
   /* ---------- reading aloud and speaking a note, with the phone's own voices ---------- */
   const tts = ('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window) ? (() => {
@@ -340,6 +433,85 @@
     };
   })() : null;
 
+  /* ---------- the card at the top of Today ----------
+     Shows up only when taps can't leave: until this device has its GitHub key, when GitHub turns the key away, and when
+     something has kept them here for a day. The page itself (page.js) is left alone; this is one element above it. */
+  const CARD = { batch: null, asked: false, said: '', html: '', typed: 0 };       // batch: the taps that were waiting when a key was pasted
+  const fDay = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }), fNow = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const taps = n => n + (n === 1 ? ' tap' : ' taps');
+  const here = () => (WHERE.android ? 'this phone' : 'this device');
+  const OPENED = Date.now();
+  /* What keeps taps from leaving, in words that say where to look; and whether that has gone on for a day. */
+  const reason = () => (SY.trouble.code === 'silent' ? 'GitHub gives no answer when the app hands taps over, though editions still arrive.' : 'GitHub answers "' + SY.trouble.code + '" when the app hands taps over.');
+  function stuck() {
+    const t = SY.trouble;
+    if (OPS.some(lost)) return 'GitHub takes the taps, but they never show up in the site\'s sealed copy.';
+    return t && t.last > OPENED && Date.now() - t.at > DAY ? reason() : '';
+  }
+  function problem() {
+    if (SY.noRoom) return 'This device is out of room to save your taps.';
+    if (SY.err || !waiting().length) return SY.err;
+    return !GH || refused() ? 'Your taps need one step on GitHub before they can leave. It\'s at the top of Today.' : stuck() ? 'Your taps can\'t leave right now. The top of Today says why.' : '';
+  }
+  function cardHtml() {
+    const wait = waiting(), n = wait.length, p = t => '<p>' + t + '</p>', btn = (what, text, cls) => '<button class="btn small ' + (cls || '') + '" type="button" data-tap="' + what + '">' + text + '</button>';
+    const safe = () => (n === 1 ? 'One tap is safe on ' + here() + ', from ' : 'All ' + taps(n) + ' are safe on ' + here() + ', the oldest from ') + fDay.format(new Date(wait[0].ts)) + '.';
+    if (CARD.batch && GH && !refused()) {
+      const now = Date.now(), mine = OPS.filter(o => CARD.batch.has(o.id)), able = mine.filter(o => !tooOld(o, now)), all = CARD.batch.size - (mine.length - able.length);
+      const kept = all < CARD.batch.size ? p('Kept here for now, because the morning run can\'t take any that old yet: ' + taps(CARD.batch.size - all) + '.') : '', ok = '<div class="row">' + btn('done', 'OK') + '</div>';
+      if (able.some(o => !o.sent)) return SY.sending ? p('<b>Sending ' + taps(all) + '…</b>')
+        : SY.trouble ? p('<b>Your taps are still here.</b>') + p('GitHub didn\'t take them yet, and the app keeps trying. ' + reason()) + '<div class="row">' + btn('again', 'Try again now') + '</div>'
+        : p('<b>The key is saved.</b>') + p('Your taps go as soon as there\'s a signal.');
+      if (able.some(o => !o.here)) return p('<b>GitHub has ' + (all === 1 ? 'your tap' : 'all ' + taps(all)) + '.</b>') + p('In a few minutes Claude can pick them up. You can close the app.') + kept + ok;
+      return p('<b>' + (all === 1 ? 'Your tap' : all ? 'All ' + taps(all) : 'The key') + (all ? ' arrived.' : ' is saved.') + '</b>') + p('Claude reads your taps at the next pass. From now on they go by themselves.') + kept + ok;
+    }
+    if (!n) return '';
+    if (!GH || refused()) {
+      if (Date.now() - store.get('later', 0) < 20 * HOUR) return p('<b>' + taps(n) + ' can\'t leave ' + here() + ' yet.</b>') + '<div class="row">' + btn('show', 'Show me the step') + '</div>';
+      const why = !GH ? p('<b>Your taps need one step on GitHub.</b>') + p('The service that carried them stopped taking messages from web apps on December 16. GitHub can carry them, the way it already brings your editions. ' + safe())
+        : p('<b>GitHub turned the key away.</b>') + p((GH.no.code === 401 ? 'It was deleted, or it has run out. A new one fixes it. ' : 'It isn\'t allowed to start this app\'s jobs. Most likely the-landing wasn\'t picked in step 2. If it was, look further down that form: Actions should say Read and write. ') + safe());
+      return why + '<ol class="howto"><li>Tap <b>Open GitHub</b>, and sign in if it asks. The form comes mostly filled in.</li><li>Under Repository access, choose <b>Only select repositories</b>, then pick <b>the-landing</b>.</li><li>Tap <b>Generate token</b>, and once more if it asks. Copy the key it shows.</li><li>Come back here and tap <b>Paste the key</b>.</li></ol>' +
+        '<div class="row"><a class="btn small' + (CARD.asked ? '' : ' primary') + '" href="' + KEY_FORM.replace(/&/g, '&amp;') + 'The%20Landing%20taps" target="_blank" rel="noopener" data-tap="open">Open GitHub</a>' + btn('paste', 'Paste the key', CARD.asked ? 'primary' : '') + btn('later', 'Later', 'quiet') + '</div>' +
+        (CARD.said ? '<div class="linkbox"><input type="text" id="tapKey" placeholder="Paste the key here" aria-label="Paste the key here" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' + p(CARD.said === 'wide' ? 'That\'s the older kind of key, which opens much more than this needs. Make one with the Open GitHub button.' : CARD.said === 'other' ? 'That isn\'t the key. The right one starts with github_pat_. On GitHub, tap the copy button beside it, then paste again.' : 'Press and hold the box, then choose Paste.') : '') +
+        '<p class="meta">You do this once. The key can only start and stop this app\'s own jobs on GitHub. It can\'t change any code or open anything private, and only ' + here() + ' keeps it.</p>';
+    }
+    if (!stuck()) return '';
+    return p('<b>Your taps can\'t leave ' + here() + ' right now.</b>') + p(safe() + ' The app keeps trying.') + p('Tell Claude this, so it can find what broke: ' + stuck()) + '<div class="row">' + btn('again', 'Try again now') + '</div>';
+  }
+  function drawCard() {
+    const home = document.getElementById('view-today'); if (!home) return;
+    const html = cardHtml(); let el = document.getElementById('tapCard');
+    if (html === CARD.html && !!el === !!html) return;
+    CARD.html = html;
+    if (!html) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement('div'); el.id = 'tapCard'; el.className = 'notice'; el.setAttribute('role', 'status');
+      el.addEventListener('click', onCard); el.addEventListener('change', e => give(e.target.value));
+      el.addEventListener('input', e => { const n = e.target.value.length, pasted = n - CARD.typed > 15; CARD.typed = n; if (pasted) give(e.target.value); });
+      home.insertBefore(el, home.firstChild);
+    }
+    el.innerHTML = html; CARD.typed = 0;
+  }
+  async function onCard(ev) {
+    const b = ev.target.closest('[data-tap]'), what = b ? b.dataset.tap : '';
+    if (what === 'open') {                            // the link opens by itself, and pasting is next. GitHub wants every key to have a name of its own
+      b.href = KEY_FORM + encodeURIComponent('The Landing taps, ' + fNow.format(new Date()).replace(/\s/g, ' '));
+      CARD.asked = true; setTimeout(drawCard, 300); return;
+    }
+    else if (what === 'later') store.set('later', Date.now());
+    else if (what === 'show') store.del('later');
+    else if (what === 'done') CARD.batch = null;
+    else if (what === 'again') { CARD.batch = new Set(waiting().map(o => o.id)); OPS.forEach(o => { if (lost(o)) o.sent = 0; }); SY.backoff = 0; deliver(); }
+    else if (what === 'paste') { let text = ''; try { text = await navigator.clipboard.readText(); } catch (e) { /* not allowed: the box is for pasting by hand */ } give(text); return; }
+    else return;
+    drawCard();
+  }
+  function give(text) {
+    const batch = new Set(waiting().map(o => o.id));
+    CARD.said = takeKey(text); if (!CARD.said) { CARD.batch = batch; CARD.asked = false; }
+    drawCard();
+  }
+
   /* ---------- linking this device ----------
      The key normally arrives in the address, after "#join=". It can also arrive late: the address changes while the
      page is already open, another tab or window on this phone gets linked, or the owner pastes the link into the page. */
@@ -358,7 +530,7 @@
   }
 
   /* ---------- start ---------- */
-  function wipe() { ['base', 'ops', 'out', 'seen', 'ok', 'moved'].forEach(k => store.del(k)); BASE = null; OPS = []; OUT = []; SEEN = {}; DOCS = {}; SY.moved = 0; }
+  function wipe() { ['base', 'ops', 'out', 'seen', 'ok', 'moved', 'trouble', 'later'].forEach(k => store.del(k)); BASE = null; OPS = []; SEEN = {}; DOCS = {}; }
   async function boot() {
     if (!(window.crypto && crypto.subtle && crypto.getRandomValues && window.DecompressionStream)) return null;
     const fromLink = keyIn(location.hash);
@@ -366,12 +538,16 @@
     const raw = store.get('key', null);
     if (!raw) return null;
     try { await setKey(raw); } catch (e) { store.del('key'); return null; }
-    BASE = store.get('base', null); OPS = store.get('ops', []); OUT = store.get('out', []); SEEN = store.get('seen', {}); SY.lastOk = store.get('ok', 0); SY.moved = Number(store.get('moved', 0)) || 0;
+    BASE = store.get('base', null); OPS = store.get('ops', []); SEEN = store.get('seen', {}); SY.lastOk = store.get('ok', 0);
+    GH = store.get('gh', null); SY.trouble = store.get('trouble', null);
     if (!validBase(BASE)) BASE = null;
-    if (!Array.isArray(OPS)) OPS = []; if (!Array.isArray(OUT)) OUT = []; if (!isObj(SEEN)) SEEN = {};
-    rebuild();
+    if (!Array.isArray(OPS)) OPS = []; if (!isObj(SEEN)) SEEN = {};
+    if (!isObj(GH) || typeof GH.key !== 'string') GH = null; if (!isObj(SY.trouble)) SY.trouble = null;
+    await rescue(); rebuild(); store.del('out'); store.del('moved'); save('ops');
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* the browser decides what to clear when the phone is full */ }
+    listeners.add(drawCard); drawCard();
     setTimeout(sync, 50);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) deliver(); else sync(); });
     window.addEventListener('online', sync);
     setInterval(() => { if (!document.hidden) sync(); }, 60000);
     return db;
@@ -380,6 +556,7 @@
   ready.then(() => {
     window.addEventListener('hashchange', () => { linkFrom(location.hash); });
     window.addEventListener('storage', e => {
+      if (e.key === LS + 'gh') { GH = store.get('gh', null); notify(); return; }      // the GitHub key was pasted in another window of the app
       if (e.key !== LS + 'key') return;
       let v = null; try { v = JSON.parse(e.newValue); } catch (err) { /* removed */ }
       if (v !== K.raw) location.reload();
@@ -428,16 +605,13 @@
 
   window.LandingApp = {
     build: BUILD,
-    status: () => ({ linked: !!K.key, baseAt: BASE ? BASE.asOf : '', waiting: OUT.length, lastOk: SY.lastOk, taps: OPS.length, err: SY.err, canLink: !!(window.crypto && crypto.subtle && window.DecompressionStream), address: SY.moved ? 'private' : 'first' }),
+    status: () => ({ linked: !!K.key, baseAt: BASE ? BASE.asOf : '', waiting: waiting().length, lastOk: SY.lastOk, taps: OPS.length, err: problem(), canLink: !!(window.crypto && crypto.subtle && window.DecompressionStream), address: 'github' }),
     sync: () => sync(),
-    unlink: () => { wipe(); store.del('key'); store.del('ring'); K.key = null; K.raw = null; location.reload(); },   // the Health page's history goes too
+    unlink: () => { wipe(); store.del('key'); store.del('gh'); store.del('ring'); K.key = null; K.raw = null; GH = null; location.reload(); },   // the GitHub key and the Health page's history go too
     /* Linking by hand, and moving the link to another browser on the same phone. The link holds the key: it is only
        ever shown to, or handed on by, a device that already has it. */
     link: text => linkFrom(text),
     joinLink: () => (K.raw ? location.origin + HOME() + '#join=' + K.raw : ''),
-    /* The private tap address, for the one-time GitHub secret (TAP_ADDRESS) the site's copy needs. Like the link,
-       it is only ever shown by a device that already has the key. */
-    tapAddress: () => (K.key ? K.topic2 : ''),
     chromeLink: () => (K.raw ? 'intent://' + location.host + HOME() + '#join=' + K.raw + '#Intent;scheme=https;package=com.android.chrome;end' : ''),
     where: () => WHERE
   };
