@@ -286,10 +286,9 @@ which is why this page lives only here.
   out the steps under **Never pick the ring again**. The page also notes what Chrome actually did: if an opening
   finds Chrome has lost the ring since a pick, Health says so, counts it, and shows the setting again. **Ring
   details** carry the same in a Remembering line.
-- `page.js` and the main page's styles are built from the private page in Claude (`tools/build_app.py`). The Health
-  frame, the card at the top of Check in, its week and the ring in Life were added here first (December 10, 2026),
-  so the private page needs the same changes before the app is next rebuilt from it. Still to be copied there: the
-  sleep score's Samsung-like count (December 19, 2026) and the morning read (December 23, 2026).
+- `page.js` and the main page's styles are built from the private page in Claude (`tools/build_app.py`). What is added
+  here first has to be copied into that page too, before the app is next rebuilt from it. The last copy, on December 23,
+  2026, brought it level with everything here, the morning read included.
 
 The ring's language (`ring.js`) was worked out from colmi_r02_client by Wesley Ellis
 (https://github.com/tahnok/colmi_r02_client, MIT licence) and Gadgetbridge's COLMI support (https://gadgetbridge.org);
