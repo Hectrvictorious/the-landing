@@ -8,7 +8,7 @@
 <meta name="description" content="One page for the day: the one thing, today, every part of life, and what's coming.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://ntfy.sh; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="robots" content="noindex, nofollow">
-<meta name="landing-build" content="20261223T144128">
+<meta name="landing-build" content="20261223T160619">
 <meta name="theme-color" content="#1f433a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -194,8 +194,8 @@ svg.i { width: 17px; height: 17px; flex: none; }
 .ed-nav button { background: var(--surface); border: 0; box-shadow: var(--shadow); font-family: var(--font-display); font-weight: 600; font-size: 14.5px; color: var(--ink-2); padding: 4px 11px; cursor: pointer; border-radius: 999px; min-height: 34px; white-space: nowrap; }
 .ed-nav button[disabled] { opacity: .4; cursor: default; box-shadow: none; background: transparent; }
 .lede { font-family: var(--font-display); font-weight: 600; font-size: 24px; line-height: 1.24; color: var(--ink); text-wrap: pretty; padding: 2px 4px 0; max-width: 30em; }
-.weather { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-ui); font-size: 14.5px; color: var(--ink-2); background: var(--surface); border-radius: 999px; padding: 6px 14px 6px 10px; box-shadow: var(--shadow); }
-.weather svg.i { width: 19px; height: 19px; color: var(--h-blue); }
+.weather { display: inline-flex; align-items: flex-start; gap: 8px; font-family: var(--font-ui); font-size: 14.5px; color: var(--ink-2); background: var(--surface); border-radius: 17px; padding: 6px 14px 6px 10px; box-shadow: var(--shadow); }
+.weather svg.i { width: 19px; height: 19px; margin-top: 1px; color: var(--h-blue); }
 
 /* Eyebrows: the small coloured label on top of the hour, the one thing and the habit */
 .eyebrow { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 700; font-size: 16.5px; letter-spacing: .005em; color: var(--ink-2); }
@@ -234,6 +234,15 @@ svg.i { width: 17px; height: 17px; flex: none; }
 .trow.on .ttitle { text-decoration: line-through; color: var(--muted); }
 .trow.on .ttime { color: var(--muted); background: var(--surface-2); }
 .trow .adot { margin-top: 8px; }
+/* on Today the time, Edit and the colour share the first line, and the words get the whole width under it */
+.tlist.day .trow { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; column-gap: 12px; row-gap: 0; }
+.tlist.day .trow > .tick, .tlist.day .tslot { grid-row: 1 / span 2; }
+.tlist.day .tmain { display: contents; }
+.tlist.day .tmain > * { grid-column: 2 / -1; justify-self: start; }
+.tlist.day .tmain > :first-child { grid-column: 2; }
+.tlist.day .tedit { grid-area: 1 / 3; margin-bottom: -14px; }
+.tlist.day .adot { grid-area: 1 / 4; }
+.tlist.day .wk, .tlist.day .linkbox { grid-column: 1 / -1; margin-top: 12px; }
 
 /* Question */
 .ask { border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: color-mix(in srgb, var(--h-coral) 7%, var(--surface)); }
@@ -380,11 +389,36 @@ section.now { padding: 14px 16px; display: flex; flex-direction: column; gap: 6p
 .loop-edit:hover, .tedit:hover { color: var(--h-spruce); }
 .tsent { color: var(--ink-2); font-size: 15px; background: color-mix(in srgb, var(--h-violet) 7%, var(--surface)); border-radius: 10px; padding: 6px 10px; margin-top: 6px; overflow-wrap: anywhere; }
 .tsent .link { padding: 2px 0; min-height: 30px; font-size: 14px; }
-.tmain .linkbox { margin: 8px 0 2px; }
+/* his words to Claude: the box runs the width of the card, with the button under it where both don't fit */
+.linkbox:has(.hand-in) { flex-wrap: wrap; }
+.linkbox .hand-in { flex: 1 1 240px; }
 .hand .body { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border-radius: 10px; padding: 10px 12px; font-size: 15.5px; }
 .backrow { border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-direction: column; gap: 6px; }
 .backrow:first-child { border-top: 0; padding-top: 0; }
 .backrow h3 { font-family: var(--font-display); font-weight: 700; font-size: 18.5px; line-height: 1.25; }
+/* the workout on today's list: one row a move, one box each time it is done */
+.trow.going .ttitle { text-decoration: none; color: inherit; }
+.wk { background: var(--surface-2); border-radius: 14px; padding: 4px 6px 10px 14px; }
+.wk-r { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--times), 48px); align-items: center; justify-items: center; min-height: 48px; border-top: 1px solid var(--line); }
+.wk-r:first-child { border-top: 0; }
+.wk-r > span { justify-self: start; font-family: var(--font-display); font-weight: 600; font-size: 17.5px; line-height: 1.2; padding: 6px 0; }
+.wk-r small { display: block; font-family: var(--font-ui); font-weight: 400; font-size: 14px; color: var(--ink-2); }
+.wk-r .tick { width: 32px; height: 32px; margin: 0; }
+.wk-r .tick[aria-pressed="true"]::after { left: 10px; top: 5px; width: 7px; height: 14px; }
+.wk-r .tick::before { content: ""; position: absolute; inset: -9px; }   /* a finger's width to hit */
+.wk-h { min-height: 32px; }
+.wk-h > span, .wk-h i { font-family: var(--font-ui); font-weight: 400; font-style: normal; font-size: 13.5px; color: var(--muted); }
+.wk-h + .wk-r { border-top: 0; }
+.thand { margin-top: 6px; }
+/* the quick checks on Today, one at a time, and tonight's bedtime on the evening card */
+.quick { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.quick:empty { display: none; }
+.chip.said { font-weight: 500; color: var(--muted); }
+.chip.said b { font-weight: 700; color: var(--ink); }
+.link.skip { font-size: 14px; color: var(--muted); min-height: 32px; }
+.now .seg { margin-top: 6px; gap: 8px; }
+.bedline { font-size: 15.5px; color: var(--ink-2); border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
+.bedline b { font-family: var(--font-display); font-weight: 700; font-size: 18px; color: var(--ink); }
 /* one habit at a time: the plan, one question a day, and a record where a blank is only a blank */
 .habit { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .habit .eyebrow { color: var(--h-green); }
