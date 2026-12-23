@@ -14,7 +14,7 @@
     days: [], dayIdx: 0, loops: {}, gotLoops: false, areas: [], areaMap: {}, stars: [], feeds: [], inbox: [], status: null,
     asks: {}, gotAsks: false, checkins: {}, readings: [], ring: [], hDay: '', learned: {}, week: null, weekId: '', config: {}, next: null,
     view: 'today', openLoops: {}, openAreas: {}, help: {}, dropArm: null,
-    multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '',
+    multi: {}, askAll: false, knowAll: false, readAll: false, scriptOpen: false, appInfo: null, unlinkArm: false, linkMiss: false, showLink: false, prefs: {}, handNote: {}, handOpen: {}, handFix: {}, handTell: {}, itemTell: '', pickAgain: false, cSkip: '',
     habits: {}, gotHabits: false, hEdit: null, hArm: null, hWhy: false,
     add: '', addR: { due: '', time: '', repeat: '' }, addC: { ans: 'yesno', freq: 'daily', days: [] }, addO: '', remAll: false, mArm: null,
     tts: null, speaking: false, dict: null, listening: false, sample: null,
@@ -368,6 +368,13 @@
   const TELL_PH = 'What should change, or what did you mean?';
   const TELL_SENT = 'Sent to Claude. It comes back with the next edition.';
   const canTellLoop = L => !!L && (L.status === 'open' || L.status === 'unsure' || L.status === 'waiting');
+  /* "Hand it to Claude" shows wherever he may look for it: on a task Claude has offered to take, without opening it, on
+     that task's line of today's list, and above the box for his own words. Until December 23, 2026 a closed task had only
+     Edit, and Edit's box took the button's place, so a first step that said "Tap Hand it to Claude, just below" pointed
+     at nothing. */
+  const canHandOver = L => !!L && (L.status === 'open' || L.status === 'unsure') && L.kind !== 'reminder';
+  const offersHand = L => canHandOver(L) && L.status === 'open' && !!L.offer && (!hand(L) || hand(L).status === 'cancelled');
+  const handButton = L => '<button class="btn small" type="button" data-act="handoff" data-id="' + esc(L.id) + '">Hand it to Claude</button>';
   const focusField = fid => requestAnimationFrame(() => requestAnimationFrame(() => { const el = $(fid); if (el && el.offsetParent !== null) { try { el.focus(); } catch (e) { /* focus is a nicety */ } } }));
   function handBlock(L, live) {
     const h = hand(L); const id = esc(L.id); const st = h ? String(h.status || '') : '';
@@ -386,16 +393,16 @@
         (r.body ? '<div class="row"><button class="link" type="button" data-act="handshow" data-id="' + id + '" aria-expanded="' + open + '">' + (open ? 'Hide it' : 'Show it') + '</button>' + (open ? '<button class="link" type="button" data-act="handcopy" data-id="' + id + '">Copy</button>' : '') + '</div>' + (open ? '<div class="body">' + richText(r.body) + '</div>' : '') : '') +
         (link ? '<div class="row"><a class="link" href="' + esc(link) + '" target="_blank" rel="noopener">Open the full version ↗</a></div>' : '') +
         (live ? (S.handFix[L.id] ? field(st === 'cant' ? 'Your answer' : 'What should change?', 'handfix', 'Send it back') :
-          '<div class="row">' + (st !== 'seen' && L.status !== 'done' ? '<button class="btn small primary" type="button" data-act="handseen" data-id="' + id + '">' + (r.finishes ? 'Looks good. That\'s done.' : 'Looks good') + '</button>' : '') +
+          /* a finished task's answer needs a way off Today too: until December 23, 2026 it had only Change something, and stayed */
+          '<div class="row">' + (st !== 'seen' ? '<button class="btn small primary" type="button" data-act="handseen" data-id="' + id + '">' + (L.status === 'done' ? 'Got it' : r.finishes ? 'Looks good. That\'s done.' : 'Looks good') + '</button>' : '') +
           '<button class="btn small" type="button" data-act="handfixopen" data-id="' + id + '">' + (st === 'cant' ? 'Answer Claude' : 'Change something') + '</button></div>') : '') + '</div>';
     }
-    const canHand = (L.status === 'open' || L.status === 'unsure') && L.kind !== 'reminder';
+    const canHand = canHandOver(L), telling = !!S.handTell[L.id];
     if (!live || !canTellLoop(L)) return '';
-    if (S.handTell[L.id]) return '<div class="hand offer">' + field(TELL_PH, 'handtell', 'Send to Claude') +
-      '<div class="row"><button class="link" type="button" data-act="handtellopen" data-id="' + id + '">Never mind</button></div></div>';
     return '<div class="hand offer">' + (L.offer && canHand ? '<p class="meta">Claude can take this: ' + esc(L.offer) + '</p>' : '') +
-      '<div class="row">' + (canHand ? '<button class="btn small" type="button" data-act="handoff" data-id="' + id + '">Hand it to Claude</button>' : '') +
-      '<button class="btn small" type="button" data-act="handtellopen" data-id="' + id + '">Edit and send to Claude</button></div></div>';
+      (canHand || !telling ? '<div class="row">' + (canHand ? handButton(L) : '') +
+        (telling ? '' : '<button class="btn small" type="button" data-act="handtellopen" data-id="' + id + '">Edit and send to Claude</button>') + '</div>' : '') +
+      (telling ? field(TELL_PH, 'handtell', 'Send to Claude') + '<div class="row"><button class="link" type="button" data-act="handtellopen" data-id="' + id + '">Never mind</button></div>' : '') + '</div>';
   }
   /* What has come back and not been looked at yet, gathered at the top of Today. */
   function backBlock(live, skipId) {
@@ -727,7 +734,7 @@
 
   /* ---------- the hour ----------
      The top of Today changes through the day: the plan in the morning, the one thing in the hour he says hard things
-     go best, what's left in the afternoon, the evening's items and Close the day at night. It reads the clock; no run needed. */
+     go best, what's left in the afternoon, the evening's items at night, with how the day went and tonight's bedtime. It reads the clock; no run needed. */
   function hardWindow() {
     const pref = S.prefs && S.prefs.hardThingTime; const A = askList().find(a => a.sets === 'hardThingTime' && a.status === 'answered');
     const v = String((pref && pref.value) || (A && A.answer) || '');
@@ -750,7 +757,6 @@
     const w = hardWindow();
     const nextLine = next ? '<p><b>Next:</b> ' + esc(next.it.time) + ' · ' + esc(next.it.title) + '</p>' : '';
     const pm = d.afternoon && d.afternoon.line ? '<p class="meta">After lunch' + (d.afternoon.writtenLabel ? ', ' + esc(d.afternoon.writtenLabel) : '') + ': ' + esc(d.afternoon.line) + '</p>' : '';
-    const close = !c.rating ? '<div class="row"><button class="btn small" type="button" data-act="nav" data-id="checkin">Close the day</button></div>' : '';
     let eyebrow, body;
     if (oneOpen && t >= w.from && t < w.to) {
       eyebrow = 'Your hour for the hard thing';
@@ -769,11 +775,11 @@
       const eve = left.filter(it => { const k = clockOf(it.time); return k != null ? k >= 17 : /even|tonight|night/i.test(String(it.time || '')); }).slice(0, 3);
       eyebrow = 'This evening';
       body = (eve.length ? '<p>' + eve.map(it => esc(it.title)).join(' · ') + '</p>' : '<p>Nothing left that needs you tonight.</p>') +
-        (oneLanded ? '<p class="meta">The one thing landed today.</p>' : '') + pm + close;
+        (oneLanded ? '<p class="meta">The one thing landed today.</p>' : '') + pm + closeHere() + bedtimeLine();
     } else {
       const landed = items.filter(isDone).length + loopList().filter(x => x.status === 'done' && Date.parse(x.doneAt || '') && fYMD.format(new Date(x.doneAt)) === todayYMD() && !items.some(it => it.loopId === x.id)).length;
       eyebrow = 'The day is done';
-      body = '<p>' + (landed ? landed + ' thing' + (landed === 1 ? '' : 's') + ' landed today.' : 'Nothing more is owed tonight. What didn\'t happen keeps.') + '</p>' + close + '<p class="meta">Tomorrow\'s page is ready before 9.</p>';
+      body = '<p>' + (landed ? landed + ' thing' + (landed === 1 ? '' : 's') + ' landed today.' : 'Nothing more is owed tonight. What didn\'t happen keeps.') + '</p>' + closeHere() + '<p class="meta">Tomorrow\'s page is ready before 9.</p>' + bedtimeLine();
     }
     return '<section class="now" aria-label="Right now"><div class="eyebrow">' + eyebrow + '</div>' + body + '</section>';
   }
@@ -837,14 +843,24 @@
     }
     return h + (A.why ? '<p class="why">Why I ask: ' + esc(A.why) + '</p>' : '') + '<div class="row"><button class="link" type="button" data-act="skipask" data-id="' + id + '">Skip this one</button></div></div>';
   }
-  /* The day's one-tap checks (energy, sleep). compact = the single line shown on Today. */
+  /* The day's one-tap checks (energy, sleep, mood, body, and any he added). Check in shows them all. Today asks one at a
+     time (December 23, 2026): the first without an answer, with the answers so far on one line above it. Until then Today
+     only ever asked the first, and the others waited under Check in. "Skip the rest" ends it for the day, on this
+     device. */
+  function checkRow(k, cur) {
+    const kid = esc(k.id);
+    return '<div class="seg"><span class="lab">' + esc(k.label) + '</span><div class="row">' + k.options.map(o => '<button class="btn small" type="button" data-act="check" data-id="' + kid + '" data-val="' + esc(o.v) + '" aria-pressed="' + (cur === o.v ? 'true' : 'false') + '">' + esc(o.t) + '</button>').join('') + '</div></div>';
+  }
+  const checksSkipped = () => { if (S.cSkip === todayYMD()) return true; try { return localStorage.getItem('tl.cskip') === todayYMD(); } catch (e) { return false; } };
   function checkStrip(compact) {
-    const c = checkin();
-    return checks().slice(0, compact ? 1 : 8).map(k => {
-      const cur = c[k.id]; const kid = esc(k.id);
-      if (compact && cur) { const o = k.options.find(x => x.v === cur); return '<p class="meta">' + esc(k.label) + ': <b>' + esc(o ? o.t : cur) + '</b> · <button class="link inline" type="button" data-act="check" data-id="' + kid + '" data-val="">change</button></p>'; }
-      return '<div class="seg"><span class="lab">' + esc(k.label) + '</span><div class="row">' + k.options.map(o => '<button class="btn small" type="button" data-act="check" data-id="' + kid + '" data-val="' + esc(o.v) + '" aria-pressed="' + (cur === o.v ? 'true' : 'false') + '">' + esc(o.t) + '</button>').join('') + '</div></div>';
-    }).join('');
+    const c = checkin(), list = checks().slice(0, 8);
+    if (!compact) return list.map(k => checkRow(k, c[k.id])).join('');
+    const said = list.filter(k => c[k.id]), next = checksSkipped() ? null : list.find(k => !c[k.id]);
+    return (said.length ? '<div class="chips">' + said.map(k => {
+      const o = k.options.find(x => x.v === c[k.id]), a = o ? o.t : c[k.id];
+      return '<button class="chip said" type="button" data-act="check" data-id="' + esc(k.id) + '" data-val="" aria-label="' + esc(k.label + ': ' + a + '. Tap to change it.') + '">' + esc(k.label) + ' <b>' + esc(a) + '</b></button>';
+    }).join('') + '</div>' : '') +
+      (next ? checkRow(next, '') + (said.length ? '<button class="link inline skip" type="button" data-act="checkskip">Skip the rest</button>' : '') : '');
   }
 
   /* The edition may carry up to two other candidates. Which one he is looking at is saved with the day's check-in. */
@@ -896,11 +912,39 @@
   const tellPrefix = it => 'About "' + String(it.title || '').slice(0, 120) + '" on today\'s list: ';
   const tellRef = (d, it) => 'today/' + d.date + '/' + it.id;
   function todaySent(d, it, LT) {
-    if (LT) { const h = hand(LT); return h && h.status === 'asked' && h.changes ? { text: String(h.changes), id: LT.id, act: 'handback' } : null; }
+    if (LT) { const h = hand(LT); return h && h.status === 'asked' ? { text: String(h.changes || ''), id: LT.id, act: 'handback' } : null; }
     const ref = tellRef(d, it); const n = S.inbox.filter(x => x.kind === 'capture' && x.ref === ref).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
     if (!n) return null;
     const pre = tellPrefix(it); const text = String(n.text || '');
     return { text: text.indexOf(pre) === 0 ? text.slice(pre.length) : text, id: n.id, act: 'uncap' };
+  }
+  /* ---------- the workout: a box for each move ----------
+     Asked for on November 23, 2026: a daily workout with boxes to tick. The daily line came first, with the moves in a
+     sentence under it. Since December 23 each move has its own boxes, one for each time it is done.
+     The moves live in his settings, not in this file: meta/config.workout { item: the id of the daily line, times: how often
+     each move is done, days: { A: [{ id, name, count }], B: [...] } }. The line's title says which day it is ("Day A").
+     A box is a tick on that day's edition, "<item>:<move>:<time>", beside the line's own tick, so it is saved and carried
+     like any other. One move counts: the first box ticks the line, and the habit tied to it, and clearing the last one
+     clears the line again. */
+  const MOVES_SAID = /\s*(?:Each move done|One move counts)[^.]*\./g;           // what the boxes say already, left out of the line's note
+  function workoutOf(it) {
+    const W = S.config.workout; if (!W || typeof W !== 'object' || !it || it.loopId || it.id !== W.item) return null;
+    const on = /\bDay ([A-Z])\b/.exec(String(it.title || '')); const list = on && W.days && W.days[on[1]];
+    const moves = (Array.isArray(list) ? list : []).filter(m => m && m.id && m.name).slice(0, 8); if (!moves.length) return null;
+    const times = Math.min(4, Math.max(1, Math.round(Number(W.times)) || 1));
+    const key = (m, n) => it.id + ':' + m.id + ':' + n; const keys = [];
+    moves.forEach(m => { for (let n = 1; n <= times; n++) keys.push(key(m, n)); });
+    return { moves: moves, times: times, key: key, keys: keys };
+  }
+  function workoutBlock(d, it, W) {
+    const tk = d.ticks || {}; const done = W.keys.filter(k => tk[k]).length; const nth = ['1st', '2nd', '3rd', '4th'].slice(0, W.times);
+    return '<div class="wk" style="--times:' + W.times + '">' +
+      (W.times > 1 ? '<div class="wk-r wk-h" aria-hidden="true"><span>Each one ' + ['twice', 'three times', 'four times'][W.times - 2] + '</span>' + nth.map(x => '<i>' + x + '</i>').join('') + '</div>' : '') +
+      W.moves.map(m => '<div class="wk-r"><span>' + esc(m.name) + (m.count ? ' <small>' + esc(m.count) + '</small>' : '') + '</span>' + nth.map((x, i) => {
+        const k = W.key(m, i + 1), on = !!tk[k];
+        return '<button class="tick" type="button" data-act="wmove" data-id="' + esc(it.id) + '" data-val="' + esc(k) + '" aria-pressed="' + on + '" aria-label="' + esc((on ? 'Done: ' : 'Mark done: ') + m.name + (W.times > 1 ? ', ' + x + ' time' : '')) + '"></button>';
+      }).join('') + '</div>').join('') +
+      '<p class="meta" aria-live="polite">' + (!done ? 'One move counts.' : done < W.keys.length ? 'That counts. Stop here or keep going.' : 'All of it. Nicely done.') + '</p></div>';
   }
   const feedLines = v => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\n+/) : []).map(x => String(x == null ? '' : x).trim()).filter(Boolean);
   function renderToday() {
@@ -926,13 +970,13 @@
     h += '<p class="lede">' + esc(d.nameTheDay || '') + '</p>';
     if (d.weather || S.tts) h += '<div class="row">' + (d.weather ? '<p class="weather">' + esc(d.weather) + '</p>' : '') + (S.tts ? '<button class="link" type="button" data-act="speak">' + (S.speaking ? 'Stop reading' : 'Read it to me') + '</button>' : '') + '</div>';
     const live = S.dayIdx === 0 && !!S.db;
-    if (live) h += '<div>' + checkStrip(true) + '</div>';
+    if (live) h += '<div class="quick">' + checkStrip(true) + '</div>';
     h += renderOne(d);
 
     const items = Array.isArray(d.today) ? d.today : [];
     if (items.length) {
       const ticks = d.ticks || {};
-      h += '<section class="sec" aria-labelledby="tH"><h2 class="h" id="tH">Today</h2><ul class="tlist">' + items.map(it => {
+      h += '<section class="sec" aria-labelledby="tH"><h2 class="h" id="tH">Today</h2><ul class="tlist day">' + items.map(it => {
         const L = it.loopId && S.loops[it.loopId];
         const on = L ? L.status === 'done' : !!ticks[it.id];
         const tickable = it.kind !== 'event' && it.kind !== 'holiday';
@@ -940,13 +984,18 @@
         const sent = live && !on ? todaySent(d, it, LT) : null;
         const canEdit = live && !on && !sent && !(LT && handBack(LT));
         const editing = canEdit && S.itemTell === it.id;
-        return '<li class="trow' + (on ? ' on' : '') + '">' +
+        const W = live ? workoutOf(it) : null; const moved = W ? W.keys.filter(k => ticks[k]).length : 0;
+        const boxes = W && (moved || !on) ? workoutBlock(d, it, W) : '';                                // ticked as a whole: no need for the moves
+        const note = W ? String(it.note || '').replace(MOVES_SAID, '').trim() : it.note;
+        return '<li class="trow' + (on ? ' on' : '') + (boxes && moved < W.keys.length ? ' going' : '') + '">' +
           (tickable ? '<button class="tick" type="button" data-act="tick" data-id="' + esc(it.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc((on ? 'Done: ' : 'Mark done: ') + it.title) + '"></button>' : '<span class="tslot"><i></i></span>') +
-          '<div class="tmain">' + (it.time ? '<div class="ttime">' + esc(it.time) + '</div>' : '') + '<div class="ttitle">' + esc(it.title) + '</div>' + (it.note ? '<div class="tnote">' + esc(it.note) + '</div>' : '') +
-          (sent ? '<div class="tsent">Sent to Claude: ' + esc(sent.text) + ' <button class="link" type="button" data-act="' + sent.act + '" data-id="' + esc(sent.id) + '">Take it back</button></div>' : '') +
-          (editing ? '<div class="linkbox"><input class="hand-in" id="tf-' + esc(it.id) + '" type="text" maxlength="600" placeholder="' + TELL_PH + '" aria-label="' + TELL_PH + '"><button class="btn small primary" type="button" data-act="tellitem" data-id="' + esc(it.id) + '">Send to Claude</button></div>' : '') + '</div>' +
+          '<div class="tmain">' + (it.time ? '<div class="ttime">' + esc(it.time) + '</div>' : '') + '<div class="ttitle">' + esc(it.title) + '</div>' + (note ? '<div class="tnote">' + esc(note) + '</div>' : '') +
+          (canEdit && LT && offersHand(LT) ? '<div class="row thand">' + handButton(LT) + '</div>' : '') +
+          (sent ? '<div class="tsent">' + (sent.text ? 'Sent to Claude: ' + esc(sent.text) : 'Handed to Claude. It comes back with the next edition.') + ' <button class="link" type="button" data-act="' + sent.act + '" data-id="' + esc(sent.id) + '">Take it back</button></div>' : '') +
+          '</div>' +
           (canEdit ? '<button class="tedit" type="button" data-act="telltoday" data-id="' + esc(it.id) + '" aria-expanded="' + editing + '" aria-label="' + esc('Edit and send to Claude: ' + it.title) + '">' + (editing ? 'Close' : 'Edit') + '</button>' : '') +
-          dot(it.area) + '</li>';
+          dot(it.area) + boxes +
+          (editing ? '<div class="linkbox"><input class="hand-in" id="tf-' + esc(it.id) + '" type="text" maxlength="600" placeholder="' + TELL_PH + '" aria-label="' + TELL_PH + '"><button class="btn small primary" type="button" data-act="tellitem" data-id="' + esc(it.id) + '">Send to Claude</button></div>' : '') + '</li>';
       }).join('') + '</ul></section>';
     }
 
@@ -1014,7 +1063,7 @@
     const st = loopSteps(L);
     if (st.length && L.status !== 'done') bits.push(st.filter(x => L.stepTicks && L.stepTicks[x.id]).length + ' of ' + st.length + ' steps');
     const hs = hand(L) ? String(hand(L).status || '') : '';
-    if (hs === 'asked') bits.push('with Claude'); else if (handBack(L)) bits.push('<b>back from Claude</b>'); else if (L.offer && L.status === 'open') bits.push('Claude can take this');
+    if (hs === 'asked') bits.push('with Claude'); else if (handBack(L)) bits.push('<b>back from Claude</b>');
     const tell = !!S.db && canTellLoop(L) && hs !== 'asked' && !handBack(L);
     return '<div class="loop' + (L.status === 'done' ? ' done' : '') + '"><div class="loop-top">' + dot(L.area) +
       '<button class="loop-title" type="button" data-act="toggle" data-id="' + esc(L.id) + '" aria-expanded="' + open + '">' + esc(L.title) + '</button>' +
@@ -1023,7 +1072,7 @@
       (open || L.status === 'unsure' ? (L.why ? '<p class="why">' + esc(L.why) + '</p>' : '') + (L.firstStep && L.status !== 'done' ? '<p class="fs"><b>First step</b>' + esc(L.firstStep) + '</p>' : '') : '') +
       (open && L.status !== 'done' ? stepsBlock(L, true) : '') +
       (open || L.status === 'unsure' || L.status === 'done' ? loopActions(L) + helpBlock(L.id) : '') +
-      (open || hs === 'asked' || handBack(L) ? handBlock(L, !!S.db) : '') +
+      (open || hs === 'asked' || handBack(L) ? handBlock(L, !!S.db) : S.db && offersHand(L) ? '<div class="row">' + handButton(L) + '</div>' : '') +
       (open && L.status === 'open' ? blockerRow(L) : '') + '</div></div>';
   }
 
@@ -1107,15 +1156,6 @@
   /* December 2026: the phone's taps move to a private address, made from the key. The site's half-hourly copy keeps
      taps past the relay's 12 hours, so it needs that address too, as a locked GitHub secret named TAP_ADDRESS, and only
      the owner can add one. So the app shows how, once, until the site's copy shows it has the address. */
-  function tapStep(A) {
-    return '<div class="notice"><p><b>One step on GitHub makes your taps\' address private.</b> Until then they use the old address, which works the same.</p>' +
-      '<ol class="howto"><li>Tap Copy the address.</li><li>Tap Open GitHub, and sign in if it asks.</li><li>Under Name, type TAP_ADDRESS. Under Secret, paste.</li><li>Tap Add secret.</li></ol>' +
-      '<div class="row"><button class="btn small primary" type="button" data-act="tapcopy">Copy the address</button>' +
-      '<a class="btn small" href="https://github.com/Hectrvictorious/the-landing/settings/secrets/actions/new" target="_blank" rel="noopener">Open GitHub</a></div>' +
-      (S.showTap ? '<div class="linkbox"><input type="text" class="link-out" readonly value="' + esc(A.tapAddress()) + '" aria-label="The address"></div><p class="meta">Press and hold it, choose Select all, then Copy.</p>' : '') +
-      '<p class="meta">This note goes away by itself within the hour after the site has it.</p></div>';
-  }
-
   function appBlock() {
     const A = window.LandingApp;
     if (A) {
@@ -1125,8 +1165,7 @@
         '<p>' + (st.linked ? 'Linked. ' + (when ? 'The newest edition here arrived ' + esc(when) + '.' : 'No edition has arrived yet. The next one comes before 9 in the morning.') : 'Not linked yet.') +
         (st.waiting ? ' ' + st.waiting + ' tap' + (st.waiting === 1 ? ' is' : 's are') + ' waiting to go out. They\'re saved here' + (st.err ? '.' : ' and will send by themselves.') : st.linked ? ' Everything you\'ve tapped has been sent.' : '') + '</p>' +
         (st.err ? '<p class="notice bad">' + esc(st.err) + '</p>' : '') +
-        (st.linked && st.address === 'first' && A.tapAddress ? tapStep(A) : '') +
-        '<p class="meta">Your taps are saved on this device first, then sent sealed' + (st.address === 'private' ? ' to a private address' : '') + '. The page in Claude catches up each morning.</p>' +
+        '<p class="meta">Your taps are saved on this device first, then sent sealed. The page in Claude catches up each morning.</p>' +
         '<div class="row"><button class="btn small" type="button" data-act="appsync">Check for updates</button>' +
         (st.linked ? '<button class="btn small quiet" type="button" data-act="appunlink">' + (S.unlinkArm ? 'Tap again to unlink' : 'Unlink this device') + '</button>' : '') + '</div>' +
         (st.linked && A.joinLink ? '<p class="meta">Want this in a different browser on this phone?</p><div class="row">' + chromeHop(A, 'btn small') +
@@ -1158,10 +1197,10 @@
     }).join('') + '</div>' +
       appBlock() +
       '<section class="sec how"><h2 class="h">How this page works</h2><div>' +
-      '<p>Each morning a new edition is written from your notes, your calendar, your personal mail, your recordings, your money and piano pages, and your agents\' headlines. It starts a little after 8 and is ready before 9. It picks one thing you\'ve been putting off and makes the first step small. A second, shorter pass runs after lunch, about 1:15. In between, the top of Today follows the clock.</p>' +
+      '<p>Each morning a new edition is written from your notes, your calendar, your personal mail, your recordings, your money and piano pages, and your agents\' headlines. It starts a little after 8 and is ready before 9. It picks one thing you\'ve been putting off and makes the first step small. A second, shorter pass runs after lunch, about 1:15. In between, the top of Today follows the clock. In the evening it asks how the day went and what tomorrow should start with, and names a bedtime from your ring.</p>' +
       '<p>Every tap here is saved right away and read at the next pass: I did it, Not today, Let it go, the steps and lists you tick, and anything you type or say under Tell The Landing. Nothing here sends email or contacts anyone. Your mail is only read: who wrote, and about what. Nothing in it is opened, moved, answered or deleted.</p>' +
       '<p>Every section ends with Note to Claude. Write whatever crossed your mind while reading it: a question, a correction, an idea. The next pass reads it, acts on it where it can, and answers under that section and at the top of Today.</p>' +
-      '<p>Hand it to Claude does what it says. The next pass does the part Claude can do alone (research, a draft, a comparison, a call sheet) and brings it back here for you to read. Drafts only: nothing gets sent, bought or signed.</p>' +
+      '<p>Hand it to Claude does what it says. The next pass does the part Claude can do alone (research, a draft, a comparison, a call sheet) and brings it back here for you to read. Drafts only: nothing gets sent, bought or signed. The button is on every task you open, and right on the list where Claude has offered to help.</p>' +
       '<p>Edit and send to Claude is on every task, and Edit is on each line of today\'s list. Type what should change, or what you meant. The next pass rewrites the task to match and tells you what it changed.</p>' +
       '<p>One habit at a time lives under Check in, with its one question near the top of Today. You choose it and tie it to something already in your day; the page asks once a day whether it happened; a day with no answer is only a blank. When it runs by itself you call it built, it joins your daily rhythm, and the next one starts.</p>' +
       '<p>Check in is where the page learns you: a few one-tap questions at a time, each saying why it asks. Your answers change what the next editions pick, when they suggest it and how they word it. What the page has taken from you is listed there too, and you can correct any line.</p>' +
@@ -1304,6 +1343,34 @@
     if (v.length < 3) return null;
     const lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
     return { lo: lo, hi: hi, gap: hi - lo };
+  }
+  /* ---------- tonight's bedtime ----------
+     One line on the evening card (December 23, 2026; the last idea open from the December 16 look at how Apple, Google and
+     Samsung judge sleep: Samsung suggests a bedtime from the last few nights). It is his own usual: the middle of when he
+     settled down over the last fourteen nights, once there are five (where the ring's night was corrected for falling
+     asleep, that is before the minutes it took). A steady bedtime is the point, so it is never later than his usual, and
+     earlier by 45 minutes at most:
+     - half an hour, when the last three nights ran half an hour or more short of his usual;
+     - or as much as it takes to have 7 hours before he usually wakes (the American sleep societies ask adults for 7 or more).
+     It is shown from 7 PM until half an hour past the time it names, and saved nowhere. An idea, never advice. */
+  const BED_SOONEST = 45, SLEEP_LEAST = 420, FALL_USUAL = 15;
+  function bedtimeTonight(days) {
+    const t = todayYMD(), nights = [], lately = [];
+    for (let i = 0; i < 14; i++) { const x = days[addDays(t, -i)]; if (hasNight(x) && isNum(x.sleepEnd)) { nights.push(x); if (i < 3) lately.push(x.slept); } }
+    if (nights.length < USUAL_DAYS) return null;
+    const mid = f => midOf(nights.map(f)), falls = nights.filter(x => isNum(x.fall)).map(x => x.fall);
+    const usual = mid(x => x.sleepStart - (isNum(x.fall) ? x.fall : 0));                                  // minutes from midnight; an evening is negative
+    const enough = mid(x => x.sleepEnd) - SLEEP_LEAST - mid(x => (isNum(x.awake) ? x.awake : 0)) - (falls.length ? midOf(falls) : FALL_USUAL);
+    const short = lately.length > 1 && mid(x => x.slept) - avgOf(lately) >= 30;
+    const quarter = m => Math.floor(m / 15) * 15, sooner = quarter(Math.min(BED_SOONEST, Math.max(short ? 30 : 0, usual - enough)));
+    return { at: quarter(usual) - sooner, sooner: sooner, short: short };
+  }
+  function bedtimeLine() {
+    const b = bedtimeTonight(ringDays()); if (!b) return '';
+    const now = clockNow() * 60 - 1440;                                       // minutes from tonight's midnight, like a night's start
+    if (now < -300 || now > b.at + 30) return '';
+    return '<p class="bedline"><b>Lights out by about ' + (b.at === 0 ? 'midnight' : esc(minuteClock(b.at))) + '.</b> ' + (!b.sooner ? 'That\'s your usual, and steady is what helps.'
+      : (b.sooner === 30 ? 'Half an hour' : b.sooner + ' minutes') + ' before your usual, ' + (b.short ? 'because the last few nights ran short.' : 'to give you 7 hours.')) + '</p>';
   }
   /* this phone's newest of today and yesterday with numbers in it, for Life's short version */
   function ringHere() {
@@ -1585,17 +1652,28 @@
       return (b.weight || 0) - (a.weight || 0) || String(a.title).localeCompare(String(b.title));
     }).slice(0, 3);
   }
+  const RATING = { id: 'rating', label: 'How did today go?', options: [{ v: 'hard', t: 'Hard' }, { v: 'mixed', t: 'Mixed' }, { v: 'good', t: 'Good' }] };
+  /* tomorrow's one thing: his pick so far (loopId '' when he left it to The Landing), and the buttons to pick from */
+  const nextPick = () => (S.next && S.next.forDate === addDays(todayYMD(), 1) ? S.next : null);
+  function pickButtons() {
+    const nx = nextPick(), L = nx && nx.loopId ? S.loops[nx.loopId] : null, cands = pickCandidates();
+    if (L && !cands.some(x => x.id === L.id)) cands.unshift(L);
+    return cands.map(x => '<button class="btn small wide" type="button" data-act="picknext" data-id="' + esc(x.id) + '" aria-pressed="' + (L && L.id === x.id ? 'true' : 'false') + '">' + esc(x.title) + '</button>').join('') +
+      '<button class="btn small wide quiet" type="button" data-act="picknext" data-id="" aria-pressed="' + (L ? 'false' : 'true') + '">The Landing picks</button>';
+  }
   function closeBlock() {
-    const c = checkin(); const tom = addDays(todayYMD(), 1);
-    const nx = S.next && S.next.forDate === tom && S.next.loopId && S.loops[S.next.loopId] ? S.next : null;
-    const cands = pickCandidates();
-    if (nx && !cands.some(L => L.id === nx.loopId)) cands.unshift(S.loops[nx.loopId]);
-    const R = [['hard', 'Hard'], ['mixed', 'Mixed'], ['good', 'Good']];
-    return '<section class="sec" aria-labelledby="ciC"><h2 class="h" id="ciC">Close the day</h2><div class="card">' +
-      '<div class="seg"><span class="lab">How did today go?</span><div class="row">' + R.map(r => '<button class="btn small" type="button" data-act="check" data-id="rating" data-val="' + r[0] + '" aria-pressed="' + (c.rating === r[0] ? 'true' : 'false') + '">' + r[1] + '</button>').join('') + '</div></div>' +
-      '<div class="seg"><span class="lab">Tomorrow\'s one thing</span><p class="meta">Pick it tonight and the morning page builds around it. Or leave the choice to The Landing.</p>' +
-      cands.map(L => '<button class="btn small wide" type="button" data-act="picknext" data-id="' + esc(L.id) + '" aria-pressed="' + (nx && nx.loopId === L.id ? 'true' : 'false') + '">' + esc(L.title) + '</button>').join('') +
-      '<button class="btn small wide quiet" type="button" data-act="picknext" data-id="" aria-pressed="' + (nx ? 'false' : 'true') + '">The Landing picks</button></div></div></section>';
+    return '<section class="sec" aria-labelledby="ciC"><h2 class="h" id="ciC">Close the day</h2><div class="card">' + checkRow(RATING, checkin().rating) +
+      '<div class="seg"><span class="lab">Tomorrow\'s one thing</span><p class="meta">Pick it tonight and the morning page builds around it. Or leave the choice to The Landing.</p>' + pickButtons() + '</div></div></section>';
+  }
+  /* The same two questions right on the evening card at the top of Today, the second once the first is answered. Until
+     December 23, 2026 the card had a Close the day button that opened the top of Check in, a long way above them. */
+  function closeHere() {
+    const r = RATING.options.find(x => x.v === checkin().rating), nx = nextPick(), L = nx && nx.loopId ? S.loops[nx.loopId] : null;
+    if (!r) return checkRow(RATING, '');
+    const line = (k, v, act) => '<p class="meta">' + k + ': <b>' + esc(v) + '</b> · <button class="link inline" type="button" ' + act + '>change</button></p>';
+    return line('Today', r.t, 'data-act="check" data-id="rating" data-val="" aria-label="Change how today went"') +
+      (nx && (L || !nx.loopId) && !S.pickAgain ? line('Tomorrow\'s one thing', L ? L.title : 'The Landing picks', 'data-act="pickagain" aria-label="Change tomorrow\'s one thing"')
+        : '<div class="seg"><span class="lab">Tomorrow\'s one thing?</span>' + pickButtons() + '</div>');
   }
 
   /* The last seven days of the daily rhythm, from the ticks on each day's edition. */
@@ -1871,12 +1949,6 @@
       S.linkMiss = true; schedule();
     },
     appcopy() { if (window.LandingApp && window.LandingApp.joinLink) copyLink(window.LandingApp.joinLink()); },
-    tapcopy() {
-      const t = window.LandingApp && window.LandingApp.tapAddress ? window.LandingApp.tapAddress() : ''; if (!t) return;
-      const shown = () => { S.showTap = true; schedule(); toast('Couldn\'t copy from here. The address is shown below instead.'); };
-      if (!navigator.clipboard || !navigator.clipboard.writeText) { shown(); return; }
-      navigator.clipboard.writeText(t).then(() => toast('Copied. Paste it into GitHub as the secret.')).catch(shown);
-    },
     appstay() { try { localStorage.setItem('tl.stay', '1'); } catch (e) { /* it will ask again next time */ } schedule(); },
     copylink() { const app = S.appInfo || {}; const url = safeAppUrl(app.url); if (url && /^[A-Za-z0-9_-]{43}$/.test(String(app.key || ''))) copyLink(url + '#join=' + app.key); },
     appsync() { if (window.LandingApp) { toast('Checking…'); window.LandingApp.sync().then(() => { toast('Up to date.'); schedule(); }); } },
@@ -1892,7 +1964,14 @@
       S.scriptOpen = false;
       setCheckin({ swappedTo: next ? altKey(ch.alts[next - 1]) : '', swappedAt: new Date().toISOString() });
     },
-    handoff(id) { if (patchHand(id, { status: 'asked', askedAt: new Date().toISOString(), changes: '' })) toast('Handed to Claude. It comes back with the next edition.'); },
+    handoff(id) {
+      /* words already typed in this task's box, or in its line's box on today's list, go along as his note */
+      const it = S.view === 'today' && S.itemTell ? ((latest() || {}).today || []).find(x => x.id === S.itemTell && x.loopId === id) : null;
+      const box = S.handTell[id] ? $('hf-' + S.view + '-' + id) : it ? $('tf-' + it.id) : null; const note = box ? box.value.trim().slice(0, 600) : '';
+      if (patchHand(id, Object.assign({ status: 'asked', askedAt: new Date().toISOString(), changes: '' }, note ? { note: note } : {}))) {
+        delete S.handTell[id]; if (it) S.itemTell = ''; toast('Handed to Claude. It comes back with the next edition.');
+      }
+    },
     handback(id) { if (patchHand(id, { status: 'cancelled', cancelledAt: new Date().toISOString() })) { delete S.handNote[id]; toast('Taken back. It\'s yours again.'); } },
     handnoteopen(id) { S.handNote[id] = true; schedule(); },
     handnote(id, btn) { if (patchHand(id, { note: fieldText(btn) })) { delete S.handNote[id]; toast('Note saved.'); } },
@@ -2155,6 +2234,14 @@
       tickDay(d, itemId, was ? false : new Date().toISOString());
       const B = building(); if (!was && B && B.rhythmId === itemId && d.date === todayYMD() && hSay(B, d.date) !== 'yes') habitDay(B, d.date, 'yes');
     },
+    wmove(itemId, b) {
+      const d = latest(); const k = (b && b.dataset.val) || ''; if (!d || !S.db || S.dayIdx !== 0) return;
+      const W = workoutOf((d.today || []).find(x => x.id === itemId)); if (!W || W.keys.indexOf(k) < 0) return;
+      const tk = d.ticks || {}; const on = !tk[k];
+      tickDay(d, k, on ? new Date().toISOString() : false);
+      /* one move counts, and none left takes it back */
+      if (on ? !tk[itemId] : tk[itemId] && !W.keys.some(x => x !== k && tk[x])) ACT.tick(itemId);
+    },
     wtick(itemId) {
       if (!S.db || !S.weekId) return;
       const wid = S.weekId; const items = weekItems(); if (!items.some(x => x.id === itemId)) return;
@@ -2169,6 +2256,7 @@
       const v = checkin()[key] === val ? '' : val;
       setCheckin({ [key]: v, [key + 'At']: new Date().toISOString() });
     },
+    checkskip() { S.cSkip = todayYMD(); try { localStorage.setItem('tl.cskip', S.cSkip); } catch (e) { /* it asks again the next time the page opens */ } schedule(); },
     answer(value) {
       const d = day(); if (!d || !d.question || !S.db) return;
       const nd = Object.assign({}, d, { question: Object.assign({}, d.question, { answered: value, answeredAt: new Date().toISOString() }) });
@@ -2235,8 +2323,10 @@
       if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => toast('Copied.')).catch(() => toast('Couldn\'t copy from here.'));
       else toast('Couldn\'t copy from here.');
     },
+    pickagain() { S.pickAgain = true; schedule(); },
     picknext(id) {
       if (!S.db) return;
+      S.pickAgain = false;
       const L = id ? S.loops[id] : null;
       const doc = { loopId: L ? L.id : '', title: L ? L.title : '', forDate: addDays(todayYMD(), 1), pickedAt: new Date().toISOString(), by: 'page' };
       const old = S.next; S.next = doc; schedule();

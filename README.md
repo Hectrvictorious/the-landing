@@ -120,11 +120,46 @@ when GitHub doesn't answer, refuses, or takes them without ever publishing them.
   newest edition isn't today's, and that Check in always has a Health card.
 - `tools/test_read.py` — checks the morning read in a browser with a made-up ring history: what each number counts for,
   that taps and what Health found come first, when it says nothing, and when Today shows it.
+- `tools/test_today.py` — checks the parts of Today that ask for a tap (see Today): handing a task to Claude, the workout's
+  boxes, closing the day, the quick checks and tonight's bedtime, that the agent's tool takes every tap they make, and
+  what only a full page shows. The parts can run side by side: `tools/test_today.py hand`, and so on for `workout`,
+  `evening`, `checks`, `bedtime` and `tidy`.
 - `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
   and the real tool, both ways, including what is refused.
 - `tools/look.py` — pictures of the main page with a pretend week (nothing real): every view, light and dark, at a
   phone's size, and the harbor at the top through a day and a year; and the same for Health, with a pretend ring (see
   The look).
+
+## Today
+
+Since December 23, 2026 the things to do something with are right on Today, instead of a tab or a tap away.
+
+- **Hand it to Claude** is on every open task once it is unfolded, and without unfolding it wherever the edition has given
+  the task an `offer`: on its row in Loops and on its line of today's list. It stays there while the Edit box is open,
+  and words typed in that box go along as the note. (Before, the row showed only Edit, whose box took the button's place.)
+- **The workout** is one line of the daily list, with a box for each move and each time it is done. The moves come from the
+  private page's settings, never from this repository. With made-up moves, `meta/config.workout` looks like this:
+
+  ```json
+  { "item": "move", "times": 2,
+    "days": { "A": [{ "id": "heels", "name": "Heel raises", "count": "10" }, { "id": "wall", "name": "Wall push-ups", "count": "8" }],
+              "B": [{ "id": "march", "name": "Marching in place", "count": "1 minute" }] } }
+  ```
+
+  `item` is the id the edition always gives that line, and the line's title says which day it is ("Day A"). A box is a
+  tick on that day's edition, `<item>:<move>:<time>`. One move counts, so the first box ticks the line and the habit tied
+  to it, and clearing the last one clears the line. Without those settings, or with a day they don't know, the line is an
+  ordinary line.
+- **The evening card**, from 5 PM, asks how the day went and then for tomorrow's one thing: the same two answers as Close
+  the day under Check in, saved in the same places.
+- **The quick checks** come one at a time: the first without an answer, with the answers so far above it, and Skip the rest
+  for the day. Check in still shows them all.
+- **Tonight's bedtime** is on the evening card from 7 PM until half an hour past the time it names, once the ring has five
+  nights of the last fourteen (`bedtimeTonight` in `page.js`). It is the usual bedtime, by the quarter hour, never later,
+  and up to 45 minutes earlier: half an hour when the last three nights ran half an hour or more short of the usual, or as
+  much as 7 hours of sleep before the usual waking takes. It is saved nowhere and sent nowhere.
+- **Back from Claude**, near the top, holds what came back until it is put away: Looks good, or Got it when the task is
+  already done. (Before, a finished task had no such button, so its answer stayed at the top of Today for good.)
 
 ## The look
 
