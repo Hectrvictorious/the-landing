@@ -289,6 +289,7 @@
       .replace(/(<section class="habit"[^>]*>)<div class="eyebrow">/g, (m, open) => open + '<div class="eyebrow">' + tile('habit', 'green'))
       .replace(/<p class="weather">([^<]*)<\/p>/g, (m, t) => '<p class="weather">' + svgI(weatherIcon(t)) + '<span>' + t + '</span></p>')
       .replace(/(<button class="kind" type="button" data-act="addopen" data-id="(reminder|check|habit|other)"[^>]*>)/g, (m, open, k) => open + tileOf(KIND_ICON[k]))
+      .replace(/(<button class="mread"[^>]*>)/g, (m, open) => open + tile('heart', 'rose'))
       .replace(/(<button class="link" type="button" data-act="n2c" data-id="[^"]*">)Note to Claude<\/button>/g, (m, open) => open + svgI('pencil') + 'Note to Claude</button>');
   }
 
@@ -918,6 +919,7 @@
     if (!isToday && S.dayIdx === 0) h += behindNotice(d);
     const live0 = S.dayIdx === 0 && !!S.db;
     if (live0 && isToday) h += nowCard(d);
+    if (live0) h += readStrip();
     if (live0) h += remindersBlock(d);
     if (live0) h += habitCard();
     if (live0) { const one = oneChoice(d, true).o; h += backBlock(true, one && one.loopId); }
@@ -1254,11 +1256,11 @@
 
   /* ---------- the sleep score, and how steady bedtime is ----------
      Josh asked on December 16, 2026 for a sleep score like the big watch makers', from what the ring measures, and on
-     December 19 for it to line up with Samsung Health's on his Galaxy Watch (the ring's night scored 91 where the
-     watch's scored 70). So it is built like Samsung's, from the five parts Samsung names. Samsung doesn't publish its
-     weights; these give 70 for the watch's numbers that night. The Health page works the score out the same way
-     (health.js, scoreOfNight), and corrects the ring's night for the time it took to fall asleep first (nightOf), so the
-     two always agree.
+     December 19 for it to line up with Samsung Health's on a Galaxy Watch (for the same night, the ring's score came
+     out well above the watch's). So it is built like Samsung's, from the five parts Samsung names. Samsung doesn't
+     publish its weights; with these, the watch's own numbers for that night give the watch's own score. The Health page
+     works the score out the same way (health.js, scoreOfNight), and corrects the ring's night for the time it took to
+     fall asleep first (nightOf), so the two always agree.
      - Actual sleep time, 40: all from 7 h 45 m asleep, none at 4 hours or less.
      - Deep sleep and REM sleep, 15 each: all at a fifth of the night or more.
      - Awake after falling asleep, 10: all at 20 minutes or less, none at 1 h 20 m.
@@ -1390,6 +1392,86 @@
     });
     return parts.length ? { head: 'So far: ' + andList(parts) + '.', idea: 'After about a week with the ring, this says how the last few days compare with your usual.' } : { head: '', idea: '' };
   }
+  /* ---------- the morning read ----------
+     One plain word for the shape last night left the owner in, and why in a line (December 23, 2026): at the top of the
+     Health card, and on Today until noon. It is worked out here from the ring's days each time it shows, and it goes
+     nowhere else: not into the edition, not into a notification.
+     Every number is held only against the owner's usual (the dashed line in its chart, so it waits for five earlier
+     days), and counts when it ran the wrong way:
+     - Last night's sleep: an hour short 1, two hours 2. When the last three nights average half an hour or more short,
+       1 more, up to 2 in all.
+     - Resting heart rate: 3 beats over 1, 5 beats 2.
+     - Overnight HRV: 15% under 1, 20% under 2.
+     - Yesterday's steps: half as many again as usual, and at least 3,000 more, 1.
+     Up to 1 is still Ready (a big day alone changes nothing), 2 or 3 is Pace yourself, 4 or more Take it easy. Well
+     rested takes at least the usual sleep, nothing off, and something better than usual.
+     What was tapped under Check in comes first: Sick is always Take it easy, A bit off is never above Pace yourself, and
+     a night called Rough is never Well rested. Nor does it say Ready over something Health found worth a look.
+     With no night from the ring, or only sleep to compare, there is no read. It's an observation, never advice. */
+  const READS = ['Take it easy', 'Pace yourself', 'Ready', 'Well rested'];
+  /* what Health found worth a look about last night, kept by the Health page on this phone */
+  function lookNow() {
+    const l = window.LandingApp ? ringStore().look : null;
+    return l && l.day === todayYMD() && Array.isArray(l.items) && l.items.length ? l : null;
+  }
+  function morningRead(days, look) {
+    if (clockNow() < 5) return null;                  // the night isn't over
+    const t = todayYMD();
+    /* the newest number, its usual, how far apart they are, and which way the last three days lean */
+    const of = k => {
+      const m = HW.find(x => x.k === k), tr = hwTrend(days, m), v = hwVal(days, m.whole ? addDays(t, -1) : t, m);
+      return { v: v, usual: tr.usual, dir: tr.dir, by: v != null && tr.usual != null ? v - tr.usual : null };
+    };
+    const slept = of('slept'), rest = of('rest'), hrv = of('hrv'), steps = of('steps');
+    if (slept.by == null || (rest.by == null && hrv.by == null)) return null;
+
+    /* off: what ran the wrong way last night and what it counts. late: what did over the last three days, not last night */
+    const off = [], late = [], better = [];
+    let n = 0;
+    const add = (list, count, words) => { list.push(words); n += count; };
+    const short = -slept.by, lean = slept.dir === 'down' ? 1 : 0;
+    if (short >= 30) add(off, Math.min(2, (short >= 120 ? 2 : short >= 60 ? 1 : 0) + lean), (short >= 60 ? '' : 'a little ') + 'less sleep (' + hm(slept.v) + ')');
+    else if (lean) add(late, 1, 'short nights lately');
+    else if (slept.by >= 30) better.push('more sleep (' + hm(slept.v) + ')');
+    if (rest.by != null) {
+      if (rest.by >= 3) add(off, rest.by >= 5 ? 2 : 1, 'a ' + (rest.by >= 5 ? '' : 'slightly ') + 'higher resting heart rate');
+      else if (rest.dir === 'up') add(late, 0, 'a higher resting heart rate lately');
+      else if (rest.by <= -3) better.push('a lower resting heart rate');
+    }
+    if (hrv.by != null) {
+      const part = hrv.by / hrv.usual;
+      if (part <= -0.15) add(off, part <= -0.2 ? 2 : 1, 'a lower HRV');
+      else if (hrv.dir === 'down') add(late, 0, 'a lower HRV lately');
+      else if (part >= 0.15) better.push('a higher HRV');
+    }
+    const big = steps.by != null && steps.by >= 3000 && steps.v >= steps.usual * 1.5;
+    if (big) n++;
+    const wrong = off.concat(late);
+    let level = n >= 4 ? 0 : n >= 2 ? 1 : !wrong.length && better.length && slept.by >= 0 ? 3 : 2;
+
+    /* two things Health flagged together are its cold heads-up; blood oxygen has a line of its own there and isn't one of them */
+    const most = !look ? 3 : look.items.length - (look.warn ? 1 : 0) >= 2 ? 0 : 1, flagged = level > most;
+    if (flagged) level = most;
+    const c = checkin();
+    const tap = c.body === 'sick' ? [0, 'You said you feel sick. '] : c.body === 'off' ? [1, 'You said you feel a bit off. '] : c.sleep === 'rough' ? [2, 'You said your sleep was rough. '] : null;
+    const said = tap && level >= tap[0] ? tap[1] : '';
+    if (said) level = tap[0];
+
+    const after = big ? ', after a lot of steps yesterday' : '';
+    const why = flagged ? 'Health found something worth a look about last night'
+      : wrong.length && level < 2 ? (off.length ? andList(off) + ' than usual' + (late.length ? ', and ' : '') : '') + andList(late) + after
+      : wrong.length ? 'near your usual, apart from ' + andList(wrong) + after
+      : said ? 'the ring saw nothing off'
+      : level === 3 ? andList(better) + ' than usual' + after
+      : better.length ? 'sleep near your usual, with ' + andList(better) + after
+      : 'last night was near your usual' + after.replace('after', 'even after');
+    return { level: level, word: READS[level], why: said + why.charAt(0).toUpperCase() + why.slice(1) + '.' };
+  }
+  /* the read on Today, in the morning only; a tap opens the card it comes from */
+  function readStrip() {
+    const r = clockNow() < 12 ? morningRead(ringDays(), lookNow()) : null;
+    return r ? '<button class="mread" type="button" data-act="nav" data-id="checkin"><span class="mread-t"><b>' + esc(r.word) + '</b><span>' + esc(r.why) + '</span></span><span class="mread-go" aria-hidden="true">›</span></button>' : '';
+  }
   /* one small chart: seven days in seven slots, bars from zero or dots on a line, and his usual as a dashed line */
   const HWW = 210, HWH = 56, HWS = HWW / 7, HWB = HWH - 3;
   function hwChart(days, r, dates, sel) {
@@ -1452,20 +1534,20 @@
   }
   function ringBlock() {
     const head = '<section class="sec" aria-labelledby="ciRg"><h2 class="h" id="ciRg">Health</h2><div class="card">';
-    const app = !!window.LandingApp, store = app ? ringStore() : null, days = ringDays(), t = todayYMD();
+    const app = !!window.LandingApp, days = ringDays(), t = todayYMD();
     const dates = []; for (let i = 6; i >= 0; i--) dates.push(addDays(t, -i));
     const rows = HW.map(m => ({ m: m, t: hwTrend(days, m), last: hwLatest(days, m) })).filter(r => r.last && (r.m.k !== 'hrv' || dates.filter(d => hwVal(days, d, r.m) != null).length >= 2));
     const newest = dates.slice().reverse().find(d => days[d] && ringLine(days[d]));
     let h = head;
     if (rows.length) {
-      const said = hwSaid(days, rows);
-      const look = store && store.look && store.look.day === t && Array.isArray(store.look.items) && store.look.items.length ? store.look : null;
-      /* what Health found about last night speaks first; "steady" would only blur it */
-      if (said.head && !(look && said.head.indexOf('A steady') === 0)) h += '<p class="hw-head">' + esc(said.head) + '</p>';
+      const said = hwSaid(days, rows), look = lookNow(), read = morningRead(days, look), low = !!read && read.level < 2;
+      if (read) h += '<div class="hw-read"><span class="meta">This morning</span><b>' + esc(read.word) + '</b><span>' + esc(read.why) + '</span></div>';
+      /* a night that was off, or something Health found about it, speaks first; "steady" would only blur it */
+      if (said.head && !((look || low) && said.head.indexOf('A steady') === 0)) h += '<p class="hw-head">' + esc(said.head) + '</p>';
       if (look) {
         h += '<div class="hw-look" role="note"><p class="hw-look-h">' + esc(look.h || 'Worth a look') + '</p><ul>' + look.items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
           (look.note ? '<p class="meta">' + esc(look.note) + '</p>' : '') + (look.warn ? '<p class="meta">' + esc(look.warn) + '</p>' : '') + '</div>';
-      } else if (said.idea) h += '<p class="hw-idea">' + esc(said.idea) + '</p>';
+      } else if (said.idea && !(low && said.idea.indexOf('Nice') === 0)) h += '<p class="hw-idea">' + esc(said.idea) + '</p>';
       const sel = dates.indexOf(S.hDay) >= 0 ? S.hDay : newest;
       h += '<div class="hw">' + rows.map(r => {
         return '<div class="hw-k"><span class="hw-n">' + esc(r.m.name) + '</span><span class="hw-v">' + esc(r.m.fmt(r.last.v)) + ' <small>' + esc((r.m.tag ? r.m.tag(r.last.v) + ', ' : '') + r.last.when) + '</small></span>' +

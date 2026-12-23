@@ -81,6 +81,8 @@ simply early; after 9, plainly, in red) and offers Check now. Check in has a Hea
   Health page: the ring's messages, the agent's rule for ring taps, and the page itself in a browser with a pretend ring.
 - `tools/test_page.py` — checks the main page in a browser, as the app and as inside Claude: what it says when the
   newest edition isn't today's, and that Check in always has a Health card.
+- `tools/test_read.py` — checks the morning read in a browser with a made-up ring history: what each number counts for,
+  that taps and what Health found come first, when it says nothing, and when Today shows it.
 - `tools/test_carry.py` — checks the carrying end to end: the page's real code in a browser around a pretend database,
   and the real tool, both ways, including what is refused.
 - `tools/look.py` — pictures of the main page with a pretend week (nothing real): every view, light and dark, at a
@@ -134,6 +136,17 @@ which is why this page lives only here.
   the page it saved, so the card has this morning's numbers. It reads again when the app comes back to the front and
   the last read is more than ten minutes old. Inside Claude the card draws the same from the days the phone sent.
 
+- The morning read is one plain word for the shape last night left the owner in, and a line that says why: Well
+  rested, Ready, Pace yourself or Take it easy. It stands at the top of the Health card, and on Today from 5 AM until
+  noon, where a tap opens the card. `morningRead` in `page.js` works it out from the ring's days each time it shows,
+  every number against the usual drawn in its chart. It is saved nowhere, sent nowhere and never in a notification.
+  What counts: last night's sleep (an hour short 1, two hours 2; 1 more when the last three nights average half an
+  hour or more short, up to 2 in all), resting heart rate (3 beats over 1, 5 beats 2), overnight HRV (15% under 1, 20%
+  under 2), and yesterday's steps (half as many again as usual, and at least 3,000 more, 1). Up to 1 is still Ready, 2
+  or 3 is Pace yourself, 4 or more Take it easy. Well rested takes at least the usual sleep, nothing off, and
+  something better than usual. What was tapped under Check in comes first (Sick, A bit off, a rough night), and it
+  never says Ready over something Health found worth a look. With no night from the ring, or before there are five
+  earlier days to compare with, it says nothing. It is an observation, never advice or a diagnosis.
 - It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
   15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each
   time it connects (a week on request), checks blood oxygen on demand, and can turn on or change how often the ring
@@ -214,7 +227,8 @@ which is why this page lives only here.
   details** carry the same in a Remembering line.
 - `page.js` and the main page's styles are built from the private page in Claude (`tools/build_app.py`). The Health
   frame, the card at the top of Check in, its week and the ring in Life were added here first (December 10, 2026),
-  so the private page needs the same changes before the app is next rebuilt from it.
+  so the private page needs the same changes before the app is next rebuilt from it. Still to be copied there: the
+  sleep score's Samsung-like count (December 19, 2026) and the morning read (December 23, 2026).
 
 The ring's language (`ring.js`) was worked out from colmi_r02_client by Wesley Ellis
 (https://github.com/tahnok/colmi_r02_client, MIT licence) and Gadgetbridge's COLMI support (https://gadgetbridge.org);
