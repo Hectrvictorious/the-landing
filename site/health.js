@@ -517,25 +517,31 @@
   function heardBig(ev) {
     const dv = ev.target.value;
     const p = new Uint8Array(dv.buffer.slice(dv.byteOffset, dv.byteOffset + dv.byteLength));
-    S.log.push('big in  ' + R.hex(p.subarray(0, 20)) + (p.length > 20 ? ' … (' + p.length + ' bytes)' : ''));
+    /* only where an answer begins, and how long it will be: all its pieces would push everything else out of the list */
+    if (p[0] === 0xbc && p.length >= 6) S.log.push('big in  ' + R.hex(p.subarray(0, 8)) + ' … (' + (6 + (p[2] | (p[3] << 8))) + ' bytes)');
     if (S.log.length > 40) S.log.splice(0, S.log.length - 40);
     if (B.bigWait) B.bigWait.feed(p);
   }
-  /* One request at a time; the answer is put together from its pieces. Nothing back for a while: null. */
-  function askBig(type, ms) {
-    if (!B.big) return Promise.resolve(null);
+  /* One request at a time; each answer is put together from its pieces. Most requests get one answer. For one that gets
+     several, "last" says which answer ends it, and a short silence after an answer ends it too. Gives back the answers
+     that came: none when the ring said nothing for a while. */
+  function askBig(type, days, last) {
+    if (!B.big) return Promise.resolve([]);
     const run = B.bq.then(() => new Promise(resolve => {
-      const rd = R.bigReader();
+      const rd = R.bigReader(), came = [];
       let timer = 0;
-      const done = v => { clearTimeout(timer); if (B.bigWait === w) B.bigWait = null; resolve(v); };
-      const arm = () => { clearTimeout(timer); timer = setTimeout(() => done(null), ms || 6000); };
-      const w = { feed: chunk => { const p = rd.feed(chunk); if (p && p[1] === type) done(p); else arm(); }, cancel: () => done(null) };
+      const done = () => { clearTimeout(timer); if (B.bigWait === w) B.bigWait = null; resolve(came); };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(done, came.length ? 2500 : 6000); };
+      const w = { feed: chunk => {
+        for (const p of rd.feed(chunk)) if (p[1] === type) { came.push(p); if (!last || last(p)) { done(); return; } }
+        arm();
+      }, cancel: done };
       B.bigWait = w; arm();
-      const req = R.build.bigData(type);
+      const req = R.build.bigData(type, days);
       S.log.push('big out ' + R.hex(req));
       const big = B.big;
       Promise.resolve().then(() => (big.tx.properties && big.tx.properties.write === false && big.tx.writeValueWithoutResponse ? big.tx.writeValueWithoutResponse(req)
-        : big.tx.writeValueWithResponse ? big.tx.writeValueWithResponse(req) : big.tx.writeValue(req))).catch(() => done(null));
+        : big.tx.writeValueWithResponse ? big.tx.writeValueWithResponse(req) : big.tx.writeValue(req))).catch(done);
     }));
     B.bq = run.catch(() => {});
     return run;
@@ -644,7 +650,7 @@
   }
   /* The last week's nights, each filed under the day it ended. */
   async function readSleep() {
-    const p = await askBig(R.BIG.SLEEP, 6000);
+    const p = (await askBig(R.BIG.SLEEP))[0];
     if (!p) return false;
     const t = todayS();
     R.sleepNights(p).forEach(n => { if (n.ago < KEEP_DAYS) rec(addDays(t, -n.ago)).sleep = { start: n.start, end: n.end, st: n.stages.slice(0, 200) }; });
@@ -659,21 +665,32 @@
     if (!out.none && out.any) rec(addDays(todayS(), -ago))[kind] = out.values.slice(0, 48);
     return true;
   }
-  /* Skin temperature, two readings an hour, for the days the ring keeps. */
+  /* Skin temperature, two readings an hour, for the days the ring keeps. The ring sends each day as an answer of its own,
+     oldest first, so this listens until today's has come. (It used to stop after the first answer, so a day came in only
+     once it was the oldest the ring still had.) A ring that leaves today out is then asked for it, and one that sends a
+     single day at a time is asked for the others one by one. */
   async function readTemp() {
-    const p = await askBig(R.BIG.TEMP, 6000);
-    const days = p ? R.tempDays(p) : [];
-    /* for "Copy the details for Claude": how long the answer was, how many days it gave, and how it begins (its header
-       and the first day's two leading numbers, no readings), so a ring laid out another way can be worked out */
-    S.tempRead = { at: Date.now(), bytes: p ? p.length : 0, days: days.length, head: p ? R.hex(p.slice(0, 8)) : '' };
-    if (!p) return false;
-    const t = todayS();
-    days.forEach(d => { if (d.halves.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).temp = d.halves; });
-    return true;
+    const t = todayS(), all = [], came = new Set();
+    const hear = async (days, last) => {
+      const got = await askBig(R.BIG.TEMP, days, p => p.length < 7 || R.tempDays(p).some(d => d.ago === last));
+      got.forEach(p => R.tempDays(p).forEach(d => {
+        came.add(d.ago);
+        if (d.halves.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).temp = d.halves;
+      }));
+      all.push(...got);
+      return got.length > 0;
+    };
+    let more = await hear(255, 0);
+    const oldest = came.size === 1 ? Math.max(...came) : 1;       // a single day came: ask for each one after it
+    for (let ago = oldest - 1; ago >= 0 && more && B.ready; ago--) if (!came.has(ago)) more = await hear(ago, ago);
+    /* for "Copy the details for Claude": how much came, for how many days, and how it begins (its header and the first
+       day's two leading numbers, no readings), so a ring laid out another way can be worked out */
+    S.tempRead = { at: Date.now(), bytes: all.reduce((n, p) => n + p.length, 0), answers: all.length, days: came.size, head: all.length ? R.hex(all[0].slice(0, 8)) : '' };
+    return all.length > 0;
   }
   /* The blood oxygen the ring measured by itself, an hour at a time. */
   async function readOxygenLog() {
-    const p = await askBig(R.BIG.SPO2, 6000);
+    const p = (await askBig(R.BIG.SPO2))[0];
     if (!p) return false;
     const t = todayS();
     R.oxygenDays(p).forEach(d => { if (d.hours.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).o2h = d.hours; });
@@ -1373,7 +1390,7 @@
       'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?') + (EMBED ? ' · opened over The Landing' : ''),
       'Remembering: ' + rememberText() + ' · watching for the ring: ' + (canWatch() || (typeof BluetoothDevice !== 'undefined' && 'watchAdvertisements' in BluetoothDevice.prototype) ? 'yes' : 'no'),
       'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + onOff(S.o2Set) + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
-      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature answer ' + S.tempRead.bytes + ' bytes, ' + S.tempRead.days + ' days read' + (S.tempRead.head ? ', begins ' + S.tempRead.head : '') + ')' : '') +
+      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature log ' + S.tempRead.bytes + ' bytes in ' + S.tempRead.answers + ' answers, ' + S.tempRead.days + ' days read' + (S.tempRead.head ? ', begins ' + S.tempRead.head : '') + ')' : '') +
         ' · today: ' + counts(todayS()) + ' · sent to Claude: ' + (S.ringFields.length ? S.ringFields.join(', ') : 'not the newer ones yet'),
       'Last blood oxygen try: ' + (H.o2last ? whenText(H.o2last.at) + ', ' + (H.o2last.got && H.o2last.got.length ? 'readings ' + H.o2last.got.join(' ') : 'no reading' + (H.o2last.err ? ' (ring said not sitting right)' : '')) : 'none yet'),
       (H.o2last && H.o2last.lines ? H.o2last.lines.join('\n') : ''),

@@ -14,6 +14,9 @@
      allOn           the ring already checks HRV, stress and skin temperature by itself (otherwise it says it doesn't)
      halfHourly      the ring logs heart rate every half hour instead of every five minutes
      noTemp          the ring has no temperature sensor: it says no to the temperature setting and log
+     tempWay         how the ring sends its days of skin temperature. By default as the real rings do: each day as an
+                     answer of its own, oldest first and today last. 'together': all days in one answer; 'finished':
+                     today only when asked for it by itself; 'one': one day for each request, the oldest first
      noHrv           the ring's firmware has no HRV: it says no to the HRV setting and log
      ringFields      what The Landing's morning run takes besides the old fields (meta/config.ringFields), e.g. ['hrv']
      unlinked        the phone isn't linked to The Landing (Health should stay locked)
@@ -106,17 +109,14 @@
     for (let n = 2; n <= 4; n++) send(pk(cmd, [n].concat(v.slice(12 + (n - 2) * 13, 12 + (n - 1) * 13))));
   }
   /* skin temperature, on the hour and at half past: about 34 °C at night and 33 by day (r = (°C - 20) * 10). Each day is
-     50 bytes, as on the real rings: how many days ago, 30 (the minutes between readings), and 48 readings. */
-  function tempPacket() {
-    const body = [];
-    [3, 2, 1, 0].forEach(ago => {
-      body.push(ago, 30);
-      for (let h = 0; h < 24; h++) for (let k = 0; k < 2; k++) {
-        const half = h * 2 + k;
-        body.push(ago === 0 && half >= nowHalf() ? 0 : h < 7 ? 140 + (half % 3) : 130 + (half % 4));
-      }
-    });
-    return new Uint8Array([0xbc, 0x25, body.length & 255, body.length >> 8, 0x9a, 0xbc].concat(body));
+     50 bytes, as on the real rings: how many days ago, 30 (the minutes between readings), and 48 readings. "ask" is the
+     last byte of the request: 255 for every day the ring keeps, or a number of days ago. */
+  function tempAnswers(ask) {
+    const day = ago => [ago, 30].concat(Array.from({ length: 48 }, (_, half) => (ago === 0 && half >= nowHalf() ? 0 : half < 14 ? 140 + (half % 3) : 130 + (half % 4))));
+    const kept = [3, 2, 1, 0].filter(ago => ago <= ask);
+    const days = MODE.tempWay === 'one' ? kept.slice(0, 1) : MODE.tempWay === 'finished' && ask ? kept.filter(ago => ago) : kept;
+    const bodies = MODE.tempWay === 'together' ? [[].concat(...days.map(day))] : days.map(day);
+    return bodies.map(body => new Uint8Array([0xbc, 0x25, body.length & 255, body.length >> 8, 0x9a, 0xbc].concat(body)));
   }
 
   /* ---------- the Bluetooth objects ---------- */
@@ -131,7 +131,7 @@
   }
   const tx = new Char(WRITE, { write: true, writeWithoutResponse: true, notify: false });
   const rx = new Char(NOTIFY, { write: false, writeWithoutResponse: false, notify: true });
-  /* the large-data channel: a request goes in whole, the answer comes back in pieces of 20 bytes */
+  /* the large-data channel: a request goes in whole, and each answer comes back in pieces of 20 bytes */
   const BIG_S = 'de5bf728-d711-4e47-af26-65e3012a5dc7', BIG_W = 'de5bf72a-d711-4e47-af26-65e3012a5dc7', BIG_N = 'de5bf729-d711-4e47-af26-65e3012a5dc7';
   const bigRx = new Char(BIG_N, { write: false, writeWithoutResponse: false, notify: true });
   const bigTx = new Char(BIG_W, { write: true, writeWithoutResponse: true, notify: false });
@@ -140,9 +140,9 @@
     log.push('big out ' + Array.from(u, b => b.toString(16).padStart(2, '0')).join(' '));
     state.bigAsks.push(Array.from(u));
     await wait(3);
-    const whole = u[0] === 0xbc && u[1] === 0x27 ? sleepPacket() : u[0] === 0xbc && u[1] === 0x2a ? oxygenPacket() : u[0] === 0xbc && u[1] === 0x25 && !MODE.noTemp ? tempPacket() : null;
-    if (!whole) return;
-    for (let i = 0; i < whole.length; i += 20) {
+    const kind = u[0] === 0xbc ? u[1] : 0;
+    const answers = kind === 0x27 ? [sleepPacket()] : kind === 0x2a ? [oxygenPacket()] : kind === 0x25 && !MODE.noTemp ? tempAnswers(u[6]) : [];
+    for (const whole of answers) for (let i = 0; i < whole.length; i += 20) {
       const piece = whole.slice(i, i + 20);
       outQ = outQ.then(async () => { await wait(4); if (!device.gatt.connected) return; bigRx.value = new DataView(piece.buffer); bigRx.dispatchEvent(new Event('characteristicvaluechanged')); });
     }

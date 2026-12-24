@@ -288,13 +288,16 @@ which is why this page lives only here.
   setting with `36 01`, `38 01` and `3A 03 01`); Ring settings can turn each off, and the page remembers the choice.
   Stress (`37`, today only) and HRV (`39` and how many days ago) come over the main channel as five pieces: a header, then
   one value per half hour from midnight (12 in the first piece, 13 in each of the other three), 0 meaning none and a
-  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25`), 50 bytes a day,
-  oldest day first: how many days ago, the minutes between readings (30), then 48 readings from midnight on, each
-  tenths of a degree above 20 °C. (react-native-colmi-ring, https://www.npmjs.com/package/react-native-colmi-ring,
-  MIT licence, confirmed that layout from messages recorded off a ring. Until December 23, 2026 the page took a day for
-  49 bytes, so only the oldest day came in, half an hour late, and skin temperature seemed to stop after its first
-  evening.) Gadgetbridge lists temperature only for the R05 and R09; the maker lists it for the COLMI Ring 2. A ring that
-  doesn't answer a setting is left alone, and Ring settings say so. Calories come with the steps.
+  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25 01 00 FF 00 FF`), each
+  day as an answer of its own, the oldest first and today last: how many days ago, the minutes between readings (30),
+  then 48 readings from midnight on, each tenths of a degree above 20 °C. The page listens until today's answer has come.
+  When today is left out it asks for it by itself (`BC 25 01 00 BF 40 00`), and when only one day came it asks for each
+  later one by its number. (The layout of a day is in react-native-colmi-ring,
+  https://www.npmjs.com/package/react-native-colmi-ring, MIT licence, from messages recorded off a ring; the day by day
+  answers are described by people who read an R09, https://github.com/JohnnySn0w/sseed-presence-public, and in
+  https://github.com/OpenStrap/protocol. The page used to stop after the first answer, so a day came in only once it was
+  the oldest the ring still had.) Gadgetbridge lists temperature only for the R05 and R09; the maker lists it for the
+  COLMI Ring 2. A ring that doesn't answer a setting is left alone, and Ring settings say so. Calories come with the steps.
 - **Worth a look** compares the day (for the night, the hours before waking) with the middle of the ring's own
   previous 14 days, once it has five: skin 0.5 °C or more warmer overnight, resting heart rate 5 or more beats
   higher, overnight HRV 20% or more lower. Two or more together get a short note that such changes often come a day

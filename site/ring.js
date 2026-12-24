@@ -17,13 +17,13 @@
    is forgotten there.
 
    Sleep, and the blood oxygen the ring measures by itself, come over a second channel (the "large-data" one): one
-   request, then one long answer that may arrive in several pieces. Its layout is the one Gadgetbridge reads, which
+   request, then a long answer that may arrive in several pieces. Its layout is the one Gadgetbridge reads, which
    the open-ring project (https://github.com/gabrielbsandim/open-ring) checked against a COLMI Ring 2 and the QRing app.
 
    Heart rate variability (HRV) and stress come on the main channel, one reading every half hour, the way
    Gadgetbridge reads them from these rings (HRV needs a recent firmware). Skin temperature comes over the large-data
-   channel, two readings an hour; Gadgetbridge has it only from the R05 and R09, so a ring without the sensor simply
-   doesn't answer, and the page says so.
+   channel, two readings an hour, each day as an answer of its own; Gadgetbridge has it only from the R05 and R09, so a
+   ring without the sensor simply doesn't answer, and the page says so.
 
    Nothing personal is in this file. */
 (function (root) {
@@ -65,6 +65,8 @@
   function checksumOk(p) { if (!p || p.length !== 16) return false; let s = 0; for (let i = 0; i < 15; i++) s += p[i]; return (s & 255) === p[15]; }
   const bcd = n => ((Math.floor(n / 10) % 10) << 4) | (n % 10);
   const unbcd = b => ((b >> 4) & 15) * 10 + (b & 15);
+  /* the two check bytes of the large-data channel (a CRC-16, the kind MODBUS uses) */
+  const crc16 = bytes => { let c = 0xffff; for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = c & 1 ? (c >>> 1) ^ 0xa001 : c >>> 1; } return c; };
   const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
   const be24 = (p, at) => (p[at] << 16) | (p[at + 1] << 8) | p[at + 2];
   const hex = p => Array.from(p || [], b => b.toString(16).padStart(2, '0')).join(' ');
@@ -109,8 +111,9 @@
     /* today's stress log; the HRV log of a day, 0 for today (the number of days ago, four bytes, low first) */
     stressLog: () => packet(CMD.STRESS_LOG),
     hrvLog: daysAgo => packet(CMD.HRV_LOG, [daysAgo & 255, 0, 0, 0]),
-    /* a request on the large-data channel: seven bytes, not sixteen, as Gadgetbridge sends it */
-    bigData: type => new Uint8Array([0xbc, type & 255, 0x01, 0x00, 0xff, 0x00, 0xff])
+    /* a request on the large-data channel: seven bytes, not sixteen, as Gadgetbridge sends it. The last one says which
+       days: 255 for all the ring keeps, or a number of days ago. */
+    bigData: (type, days) => { const d = days == null ? 255 : days & 255, c = crc16([d]); return new Uint8Array([0xbc, type & 255, 0x01, 0x00, c & 255, c >> 8, d]); }
   };
 
   /* ---------- what the ring sends back ---------- */
@@ -208,27 +211,26 @@
   }
 
   /* ---------- the large-data channel ---------- */
+  const u16 = (p, at) => p[at] | (p[at + 1] << 8);
   /* An answer starts with bc, its kind, its length (two bytes, low first) and two check bytes; it is complete once
-     six plus that many bytes have come, in however many pieces Bluetooth splits it into. */
+     six plus that many bytes have come, in however many pieces Bluetooth splits it into. A ring may send several
+     answers in a row, so each piece gives back the answers it completes: mostly none or one, two when it ends one and
+     holds all of the next. An answer that lost a piece is let go when the next of its kind begins. */
   function bigReader() {
-    let buf = null, want = 0, got = 0;
+    const NONE = new Uint8Array(0), begins = p => p.length >= 6 && p[0] === 0xbc;
+    let buf = NONE;
     return {
       feed(chunk) {
-        if (!buf) {
-          if (!chunk || chunk.length < 6 || chunk[0] !== 0xbc) return null;
-          want = 6 + (chunk[2] | (chunk[3] << 8));
-          buf = new Uint8Array(want); got = 0;
-        }
-        const n = Math.min(chunk.length, want - got);
-        buf.set(chunk.subarray(0, n), got); got += n;
-        if (got < want) return null;
-        const out = buf; buf = null;
+        const out = [];
+        if (!chunk || !(buf.length || begins(chunk))) return out;
+        if (begins(chunk) && chunk[1] === buf[1]) buf = NONE;
+        const all = new Uint8Array(buf.length + chunk.length); all.set(buf); all.set(chunk, buf.length); buf = all;
+        while (begins(buf) && buf.length >= 6 + u16(buf, 2)) { const n = 6 + u16(buf, 2); out.push(buf.slice(0, n)); buf = buf.slice(n); }
+        if (buf[0] !== 0xbc) buf = NONE;          // what is left isn't the start of another answer
         return out;
-      },
-      reset() { buf = null; }
+      }
     };
   }
-  const u16 = (p, at) => p[at] | (p[at + 1] << 8);
 
   /* Sleep: how many nights, then for each night how many days ago it ended (0 is the night that ended this morning),
      how many bytes describe it, when it started and ended (minutes after midnight; a start later than the end was
@@ -269,21 +271,21 @@
     return out;
   }
 
-  /* Skin temperature the ring measured by itself: for each day, oldest first and today last, how many days ago it was,
-     the minutes between readings (30), then 48 readings from midnight on. A reading r is r / 10 + 20 degrees Celsius; 0
-     means none. Each day comes back as [half hour (0 to 47), degrees Celsius] pairs, readings outside 25 to 42 left out.
-     A day that doesn't say 30 isn't laid out this way, so it is left out: no reading is better than one at the wrong
-     hour. (Until December 23, 2026 the 30 was taken for the first reading. The oldest day came out half an hour late and
-     every day after it was lost.) */
+  /* Skin temperature the ring measured by itself. Asked for all its days, the ring sends each one as an answer of its
+     own, oldest first and today last, so one answer is usually one day; several days in one answer are read too. A day
+     is how many days ago it was, the minutes between readings (30), then 48 readings from midnight on; the last day may
+     stop early. A reading r is r / 10 + 20 degrees Celsius; 0 means none. Each day comes back as [half hour (0 to 47),
+     degrees Celsius] pairs, readings outside 25 to 42 left out. A day that doesn't say 30 isn't laid out this way, so it
+     is left out: no reading is better than one at the wrong hour. */
   const TEMP_DAY = 50, TEMP_STEP = 30;
   function tempDays(p) {
     const out = [];
-    if (!p || p.length < 6 + TEMP_DAY || p[0] !== 0xbc || p[1] !== BIG.TEMP) return out;    // not even one whole day: no log
+    if (!p || p.length < 7 || p[0] !== 0xbc || p[1] !== BIG.TEMP) return out;
     const end = Math.min(p.length, 6 + u16(p, 2));
-    for (let i = 6; i + TEMP_DAY <= end; i += TEMP_DAY) {
-      if (p[i + 1] !== TEMP_STEP) continue;
+    for (let i = 6; i < end; i += TEMP_DAY) {
+      if (i + 1 < end && p[i + 1] !== TEMP_STEP) continue;
       const halves = [];
-      for (let k = 0; k < 48; k++) {
+      for (let k = 0; k < 48 && i + 2 + k < end; k++) {
         const r = p[i + 2 + k], c = Math.round((r / 10 + 20) * 10) / 10;
         if (r && c >= 25 && c <= 42) halves.push([k, c]);
       }
@@ -292,7 +294,7 @@
     return out;
   }
 
-  const api = { SERVICE, WRITE, NOTIFY, OTHER_SERVICES, CMD, LIVE, NOTE, BIG, STAGE, packet, checksumOk, bcd, unbcd, u32, be24, hex, clock, fromClock, build, read, hrLogReader, stepsReader, halfHourReader, bigReader, sleepNights, oxygenDays, tempDays };
+  const api = { SERVICE, WRITE, NOTIFY, OTHER_SERVICES, CMD, LIVE, NOTE, BIG, STAGE, packet, checksumOk, bcd, unbcd, crc16, u32, be24, hex, clock, fromClock, build, read, hrLogReader, stepsReader, halfHourReader, bigReader, sleepNights, oxygenDays, tempDays };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.Ring = api;
 })(typeof self !== 'undefined' ? self : this);
