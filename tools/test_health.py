@@ -522,7 +522,7 @@ def main():
         page.evaluate("navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }")
         page.click('#bCopy'); page.wait_for_function('() => !!window.__copied', timeout=3000)
         told = next((x for x in page.evaluate('window.__copied').split('\n') if x.startswith('By itself')), '')
-        check('last temperature answer 206 bytes, 4 days read, begins bc 25 c8 00' in told and told.count(' 03 1e)') == 1, 'and the details for Claude say how the temperature answer begins, without its readings (' + told[:190] + ')')
+        check('last temperature log 224 bytes in 4 answers, 4 days read, begins bc 25 32 00' in told and told.count(' 03 1e)') == 1, 'and the details for Claude say how the temperature log came and how it begins, without its readings (' + told[:210] + ')')
         stats = page.inner_text('#stats')
         check('HRV, overnight' in stats and 'ms' in stats, 'shows HRV overnight (' + stats.replace('\n', ' ') + ')')
         check('Calories' in stats and 'kcal' in stats, 'and calories')
@@ -755,6 +755,23 @@ def main():
         check('Skin' not in page.inner_text('#stats') and 'HRV' not in page.inner_text('#stats'), 'and shows no tiles for them')
         check(not errors, 'no errors without temperature or HRV' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
         ctx.close()
+
+        # ---------- a ring that sends its days of skin temperature another way ----------
+        # Whichever way they come, every day is read, and nothing is asked for twice.
+        for way, asks, how in (('', [255], 'an answer for each day, as the real rings do'), ('together', [255], 'all days in one answer'), ('finished', [255, 0], 'today only when asked for it'), ('one', [255, 2, 1, 0], 'one day for each request')):
+            ctx, page, errors = open_page(browser, base, {'tempWay': way})
+            page.evaluate("navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }")
+            page.click('#bConnect')
+            page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=25000)
+            page.evaluate("document.getElementById('bCopy').click()"); page.wait_for_function('() => !!window.__copied', timeout=3000)
+            heard = [x for x in page.evaluate('window.__copied').split('\n') if x.startswith('big in  bc 25')]
+            check(heard and all(re.fullmatch(r'big in  bc 25 \w\w 00 9a bc 0\d 1e … \(\d+ bytes\)', x) for x in heard), how + ': the details for Claude list an answer by how it begins, without its readings (' + str(heard[-1:]) + ')')
+            skins = page.evaluate("(() => { const h = window.LandingHealth.history(), d = Object.keys(h.days).sort(); return d.map(k => (h.days[k].temp || []).map(q => q[0])); })()")
+            check(len(skins) == 4 and skins[:3] == [list(range(48))] * 3 and skins[3] == list(range(len(skins[3]))), how + ': skin temperature still comes in for every day (' + str([len(x) for x in skins]) + ' readings a day)')
+            sent = [x[6] for x in page.evaluate('window.__ringState.bigAsks') if x[1] == 0x25]
+            check(sent[:len(asks)] == asks and len(sent) % len(asks) == 0, how + ': it asks for what is missing and nothing else (' + str(sent) + ')')
+            check(not errors, 'no errors reading ' + how + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+            ctx.close()
 
         # ---------- a ring that measures blood oxygen only when asked the plain way ----------
         ctx, page, errors = open_page(browser, base, {'name': 'COLMI Ring 2', 'ring2': True, 'o2Plain': True}, test={'o2Try': 9000})

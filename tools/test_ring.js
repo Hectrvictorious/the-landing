@@ -141,17 +141,32 @@ t('blood oxygen can also start the plain way, and the ring can check it by itsel
   assert.deepStrictEqual(Ring.read.spo2Settings(Ring.packet(0x2c, [1, 0])), { enabled: false });
 });
 
-t('the large-data channel: a request, and an answer put together from pieces', () => {
+t('the large-data channel: a request, and answers put together from pieces', () => {
   // Gadgetbridge's sleep request, which the open-ring notes checked on a COLMI Ring 2: BC 27 01 00 FF 00 FF
   same(Ring.build.bigData(Ring.BIG.SLEEP), [0xbc, 0x27, 0x01, 0x00, 0xff, 0x00, 0xff]);
   same(Ring.build.bigData(Ring.BIG.SPO2), [0xbc, 0x2a, 0x01, 0x00, 0xff, 0x00, 0xff]);
-  const whole = Uint8Array.from([0xbc, 0x27, 0x05, 0x00, 0xaa, 0xbb, 1, 2, 3, 4, 5]);
+  // for some days only: Gadgetbridge's own temperature request (2), and the one QRing sends for today (0)
+  same(Ring.build.bigData(Ring.BIG.TEMP, 2), [0xbc, 0x25, 0x01, 0x00, 0x3e, 0x81, 0x02]);
+  same(Ring.build.bigData(Ring.BIG.TEMP, 0), [0xbc, 0x25, 0x01, 0x00, 0xbf, 0x40, 0x00]);
+  assert.strictEqual(Ring.crc16(new TextEncoder().encode('123456789')), 0x4b37);  // the published check for this CRC
+
+  const whole = Uint8Array.from([0xbc, 0x27, 0x05, 0x00, 0xaa, 0xbb, 1, 2, 3, 4, 5]), next = Uint8Array.from([0xbc, 0x27, 0x02, 0x00, 0xcc, 0xdd, 6, 7]);
+  const feed = (r, p) => r.feed(p).map(a => Array.from(a));
   const r = Ring.bigReader();
-  assert.strictEqual(r.feed(whole.slice(0, 4)), null);                          // too short to start: ignored
-  assert.strictEqual(r.feed(whole.slice(0, 7)), null);
-  same(r.feed(whole.slice(7)), whole);
-  same(Ring.bigReader().feed(whole), whole);                                     // all in one piece
-  assert.strictEqual(Ring.bigReader().feed(Uint8Array.from([0x15, 1, 2, 3, 4, 5, 6])), null);   // not large data
+  assert.deepStrictEqual(feed(r, whole.slice(0, 4)), []);                       // too short to start: ignored
+  assert.deepStrictEqual(feed(r, whole.slice(0, 7)), []);
+  assert.deepStrictEqual(feed(r, whole.slice(7)), [Array.from(whole)]);
+  assert.deepStrictEqual(feed(r, next), [Array.from(next)]);                    // another answer right after it
+  assert.deepStrictEqual(feed(Ring.bigReader(), whole), [Array.from(whole)]);    // all in one piece
+  assert.deepStrictEqual(feed(Ring.bigReader(), Uint8Array.from([0x15, 1, 2, 3, 4, 5, 6])), []);   // not large data
+  // a piece that ends one answer and begins, or holds, the next
+  const both = Uint8Array.from([...whole, ...next]);
+  assert.deepStrictEqual(feed(Ring.bigReader(), both), [Array.from(whole), Array.from(next)]);
+  const cut = Ring.bigReader();
+  assert.deepStrictEqual([feed(cut, both.slice(0, 8)), feed(cut, both.slice(8, 14)), feed(cut, both.slice(14))], [[], [Array.from(whole)], [Array.from(next)]]);
+  // an answer that lost its last piece is let go when the next one begins, so neither spoils the other
+  const lost = Ring.bigReader();
+  assert.deepStrictEqual([feed(lost, whole.slice(0, 7)), feed(lost, next)], [[], [Array.from(next)]]);
 });
 
 t('a night of sleep, started the evening before', () => {
@@ -231,9 +246,15 @@ t('skin temperature: every day the ring keeps, each reading at its own half hour
   // a day with no reading at all (the ring on its charger) doesn't end the week, and nothing of it lands on another day
   const gap = Ring.tempDays(answer([].concat(day(2, () => 140), day(1, () => 0), day(0, k => (k ? 0 : 139)))));
   assert.deepStrictEqual(gap.map(d => [d.ago, d.halves.length]), [[2, 48], [1, 0], [0, 1]]);
-  // a short answer is no log, a day laid out another way is left out, and so are readings that can't be skin
+  // an answer with a single day in it, which is how the rings send them; today may stop early or have nothing yet
+  assert.deepStrictEqual(Ring.tempDays(answer(day(3, () => 140))).map(d => [d.ago, d.halves.length]), [[3, 48]]);
+  assert.deepStrictEqual(Ring.tempDays(answer([0, 30, 140, 141])), [{ ago: 0, halves: [[0, 34], [1, 34.1]] }]);
+  assert.deepStrictEqual([[0, 30], [0]].map(b => Ring.tempDays(answer(b))), [[{ ago: 0, halves: [] }], [{ ago: 0, halves: [] }]]);
+  assert.deepStrictEqual(Ring.tempDays(answer([])), []);
+  // a day laid out another way is left out, and so are readings that can't be skin and answers about something else
   assert.deepStrictEqual(Ring.tempDays(Uint8Array.from([0xbc, 0x25, 10, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9])), []);
   assert.deepStrictEqual(Ring.tempDays(answer([1].concat(new Array(49).fill(140)))), []);
+  assert.deepStrictEqual(Ring.tempDays(Uint8Array.from([0xbc, 0x2a, 2, 0, 0, 0, 0, 30])), []);
   assert.deepStrictEqual(Ring.tempDays(answer(day(0, k => (k === 0 ? 30 : k === 1 ? 250 : 0))))[0].halves, []);
 });
 
