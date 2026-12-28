@@ -7,7 +7,8 @@ look to be refreshed now and then, not once. This is how a change to the look ge
 opens the page as the phone app, fills it with a pretend day (a made-up person's week, nothing from the private page),
 and saves a picture of each view, the whole page and its first screen, in light and dark. It fails if the page throws
 an error, if a view comes out empty, if a section has lost its heading or its icon, or if the harbor's sun sits behind
-the name or the date. Health is a page of its own that wears the same look, so this also fails when the two drift apart.
+the name or the date, or if a buoy on the strip below it can't be seen and tapped at a phone's width. Health is a page of
+its own that wears the same look, so this also fails when the two drift apart.
 
 Needs: pip install playwright, and Chrome or Chromium.
 Run:   python3 tools/look.py [folder]          pictures go to the folder (default: /tmp/landing-look)
@@ -63,6 +64,12 @@ def pretend(today, hour=10):
         'areas/money': {'name': 'Money', 'order': 4, 'buoy': ['#2b7a4b', '#e8e2cf'], 'about': 'Bills, savings and the budget.'},
         'areas/music': {'name': 'Music', 'order': 5, 'buoy': ['#3a5ba0', '#ffffff'], 'about': 'Practice and the next piece.'},
         'areas/friends': {'name': 'Friends', 'order': 6, 'buoy': ['#8a4fb5', '#e8e2cf'], 'about': 'Plans and people to call.'},
+        # eleven in all, as many as the real page has: with six, the strip had room to spare and hid what didn't fit
+        'areas/garden': {'name': 'Garden', 'order': 7, 'buoy': ['#6a8f3a', '#e8e2cf'], 'about': 'Beds, seeds and the compost.'},
+        'areas/reading': {'name': 'Reading', 'order': 8, 'buoy': ['#b5651d', '#ffffff'], 'about': 'The pile by the chair.'},
+        'areas/spanish': {'name': 'Spanish', 'order': 9, 'buoy': ['#2f8f9d', '#e8e2cf'], 'about': 'A little every day.'},
+        'areas/trips': {'name': 'Trips', 'order': 10, 'buoy': ['#d1495b', '#ffffff'], 'about': 'The next one, and what it needs.'},
+        'areas/street': {'name': 'The street', 'order': 11, 'buoy': ['#5b6c7d', '#e8e2cf'], 'about': 'Neighbors and the spring cleanup.'},
         'days/' + D(): {
             'date': D(), 'long': long(0), 'edition': 'Morning edition', 'writtenLabel': '8:16 AM',
             'nameTheDay': 'A quiet Saturday: one real errand, a walk before the rain, and room to breathe.',
@@ -94,6 +101,11 @@ def pretend(today, hour=10):
                 'money': {'status': 'steady', 'line': 'Bills are paid through the 20th.'},
                 'music': {'status': 'moving', 'line': 'Three practice days this week.', 'next': 'Twenty minutes on the new piece.'},
                 'friends': {'status': 'quiet', 'line': 'Dinner tonight.'},
+                'garden': {'status': 'quiet', 'line': 'Nothing to do until March.'},
+                'reading': {'status': 'moving', 'line': 'Halfway through the mystery.'},
+                'spanish': {'status': 'steady', 'line': 'Ten minutes on five days this week.'},
+                'trips': {'status': 'needs', 'line': 'The spring trip has no dates yet.', 'next': 'Pick a weekend together.'},
+                'street': {'status': 'needs', 'line': 'The cleanup needs a yes by Friday.', 'next': 'Tell them which morning.'},
             },
             'sources': {'reached': ['calendar', 'mail', 'notes'], 'missed': []},
         },
@@ -168,11 +180,13 @@ def pretend(today, hour=10):
     return docs, ring
 
 
-def open_view(browser, base, view, scheme='light', hour=10, inside=False, width=412, height=915, day=None):
+def open_view(browser, base, view, scheme='light', hour=10, inside=False, width=412, height=915, day=None, needs=None):
     """The page at this hour of today (or of another day), Eastern, as the phone app (or inside Claude), with the
-    pretend week in it."""
+    pretend week in it. needs is how many parts of life need the person, instead of the week's own."""
     when = datetime.datetime.combine(day or datetime.datetime.now(ET).date(), datetime.time(hour, 0), ET)
     docs, ring = pretend(when.date(), hour)
+    if needs is not None:
+        for i, a in enumerate(docs['days/' + when.date().isoformat()]['areas'].values()): a['status'] = 'needs' if i < needs else 'steady'
     key = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
     edition = {'sid': 'S1', 'asOf': when.astimezone(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'), 'folded': [], 'docs': docs}
     seed = ('window.__LANDING_TEST__ = { noSW: true, relay: "http://127.0.0.1:9/", archive: "data/none.json", edition: "http://127.0.0.1:9/e.json" };'
@@ -218,6 +232,22 @@ def shoot(browser, base, out, hour=10, inside=False):
             check(not errors, f'{where}, no errors on {view} ({scheme})' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
             ctx.close()
     print('pictures in', out)
+
+
+def strip_fits(browser, base, hour=10, inside=False):
+    """The strip under the harbor: every buoy can be seen and tapped, whatever the count beside them says, from a very
+    small phone to a tablet. (Until December 28, 2026 the count lay over the last two of the eleven on a phone.)"""
+    see = """() => { const r = e => e.getBoundingClientRect(), note = document.getElementById('stripNote'), n = r(note), card = r(document.querySelector('.strip-in'));
+        const all = [...document.querySelectorAll('#stripBuoys .sb')], bad = all.filter(b => { const t = r(b), s = r(b.querySelector('svg')); return t.right > n.left + .5 || t.left < card.left - .5 || t.width < s.width || t.height < 44; });
+        return [all.length, note.innerText.replace(/\\s+/g, ' ').trim(), bad.map(b => b.getAttribute('aria-label').split(':')[0]), n.right > card.right + .5 || document.documentElement.scrollWidth > innerWidth]; }"""
+    for needs, says in ((0, 'All on course'), (1, '1 needs you'), (11, '11 need you')):
+        ctx, page, errors = open_view(browser, base, 'today', 'light', hour, inside, needs=needs)
+        for width in (320, 360, 412, 480, 768):
+            page.set_viewport_size({'width': width, 'height': 915}); page.wait_for_timeout(100)
+            count, note, bad, out = page.evaluate(see)
+            check(count == 11 and note == says and not bad and not out, f'the strip, {width} wide: every buoy is clear of "{note}"' + ('' if not bad else ': not ' + ', '.join(bad)) + ('' if not out else ', and it sticks out'))
+        check(not errors, f'no errors on a day like that ({says})' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
 
 
 def harbor(browser, base, out):
@@ -398,6 +428,7 @@ def main():
         browser = pw.chromium.launch(executable_path=exe, headless=True) if exe else pw.chromium.launch(headless=True)
         if args.only != 'health':
             shoot(browser, base, args.folder, args.hour, args.inside)
+            strip_fits(browser, base, args.hour, args.inside)
             if args.harbor: harbor(browser, base, args.folder)
         if args.only != 'page' and not args.inside:
             shoot_health(browser, base, args.folder, args.hour)

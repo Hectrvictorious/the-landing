@@ -185,8 +185,9 @@ instead of once.
   page, and never between the marks. The rest of Health's styles only lay out its numbers.
 - Before and after any change to the look, run `python3 tools/look.py <folder> --harbor` and compare the pictures
   (`--only page` or `--only health` for one of the two). It fails if a view throws an error, comes out empty, loses a
-  heading or an icon, if the sun sits behind the name or the date, if Health no longer matches the main page, or if
-  something on Health sticks out of a small screen.
+  heading or an icon, if the sun sits behind the name or the date, if a buoy on the strip below the harbor can't be seen
+  and tapped at a phone's width, if Health no longer matches the main page, or if something on Health sticks out of a
+  small screen.
 - The styles and `page.js` are built from the private page in Claude, so a change to the look goes into the private
   page too before the app is next rebuilt from it.
 
