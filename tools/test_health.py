@@ -516,7 +516,7 @@ def main():
         st = page.evaluate('window.__ringState')
         check(st['autoWrites'] == [[56, 1], [54, 1], [58, 1]], "turns on the ring's own HRV, stress and skin temperature checks the first time (" + str(st['autoWrites']) + ')')
         check(page.is_checked('#hrvAuto') and page.is_checked('#stressAuto') and page.is_checked('#tempAuto'), 'and shows them on under The ring')
-        check(0 in st['hrvAsks'] and 1 in st['hrvAsks'] and st['stressAsks'] >= 1 and [0xbc, 0x25] in [x[:2] for x in st['bigAsks']], 'reads the HRV and stress logs and the skin temperature')
+        check(0 in st['hrvAsks'] and 1 in st['hrvAsks'] and 0 in st['stressAsks'] and 1 in st['stressAsks'] and [0xbc, 0x25] in [x[:2] for x in st['bigAsks']], 'reads the HRV and stress logs, a day at a time, and the skin temperature')
         skins = page.evaluate("(() => { const h = window.LandingHealth.history(), d = Object.keys(h.days).sort(); return d.map(k => (h.days[k].temp || []).map(q => q[0])); })()")
         check(len(skins) == 4 and skins[:3] == [list(range(48))] * 3, 'skin temperature comes in for every day the ring keeps, each reading at its own half hour (' + str([len(x) for x in skins]) + ' readings a day)')
         page.evaluate("navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }")
@@ -537,11 +537,11 @@ def main():
         check(not any(k in doc for k in ('hrv', 'stress', 'temp', 'sleep')), "they stay on the phone while the morning run doesn't take them")
         check('stay on this phone until the morning run is ready' in page.inner_text('#claudeNote'), 'and the Claude section says so')
         page.locator('#days .drow').nth(0).click()
-        # the ring keeps stress for today only, up to the last half hour
+        # stress for today, up to the last half hour
         half = page.evaluate(NOW_HALF)
         stats = page.inner_text('#stats')
         if half >= 2:
-            check('Stress' in stats and 'of 100' in stats and 'lower is calmer' in stats, "today shows stress, from the ring's log for today (" + stats.replace('\n', ' ') + ')')
+            check('Stress' in stats and 'of 100' in stats and 'lower is calmer' in stats, "today shows stress, from the ring's log (" + stats.replace('\n', ' ') + ')')
             check('Stress' in page.text_content('#dayHead'), 'and the day as a table has it')
         else:
             check(True, 'just after midnight the ring has no stress for today yet, so that check waits (half hour ' + str(half) + ')')
@@ -575,7 +575,7 @@ def main():
         half = page.evaluate(NOW_HALF)
         tdoc = page.evaluate('(d => window.LandingHealth.docFor(d))(' + json.dumps(today) + ')')
         n = len((tdoc or {}).get('stress', []))
-        check(half - 1 <= n <= half, "and today's stress so far, which is all the ring keeps (" + str(n) + ' half hours, ' + str(half) + ' gone by)')
+        check(half - 1 <= n <= half and len(doc.get('stress', [])) == 48, "and today's stress so far (" + str(n) + ' half hours, ' + str(half) + " gone by) and all of the day before's (" + str(len(doc.get('stress', []))) + ')')
         if n:
             why = landing_sync.check_op({'id': 'testtesttest', 'ts': int(__import__('time').time() * 1000), 'w': 'set', 'p': 'ring/' + today, 'd': tdoc}, {})
             check(why is None, 'and the agent would accept today too' + ('' if why is None else ' (refused: ' + why + ')'))
@@ -771,6 +771,87 @@ def main():
             sent = [x[6] for x in page.evaluate('window.__ringState.bigAsks') if x[1] == 0x25]
             check(sent[:len(asks)] == asks and len(sent) % len(asks) == 0, how + ': it asks for what is missing and nothing else (' + str(sent) + ')')
             check(not errors, 'no errors reading ' + how + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+            ctx.close()
+
+        # ---------- a ring that wasn't read for a few days ----------
+        # The phone last read the ring four days ago, just after noon. The ring kept logging, and keeps a week of it, day by
+        # day: everything since then comes in, and once a day is in full it isn't asked for again.
+        away = '''(() => {
+          const pad = x => String(x).padStart(2, '0'), ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+          const day = i => { const d = new Date(); d.setDate(d.getDate() - i); return ymd(d); };
+          const till = (n, all, v) => Array.from({ length: all }, (_, k) => (k < n ? v : 0));
+          localStorage.setItem('tl.ring', JSON.stringify({ v: 1, device: { id: 'mock-ring-1', name: 'COLMI Ring 2', ok: 1 }, prefs: { autoLive: true, hrvAuto: true, stressAuto: true, tempAuto: true },
+            days: { [day(4)]: { hr: { range: 5, v: till(151, 151, 70) }, steps: till(13, 24, 100), meters: till(13, 24, 70), kcal: till(13, 24, 4), stress: till(25, 48, 30), hrv: till(25, 48, 40) } } }));
+        })()'''
+        HAS = '''(() => { const h = window.LandingHealth.history(), out = [];
+          const pad = x => String(x).padStart(2, '0'), ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+          const last = a => { const v = (a || []).map((x, i) => (x > 0 ? i : -1)).filter(i => i >= 0); return v.length ? v[v.length - 1] : -1; };
+          for (let i = 6; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); const x = h.days[ymd(d)] || {};
+            out.push([i, last(x.hr && x.hr.v), last(x.steps), last(x.stress), last(x.hrv)]); }
+          return out; })()'''
+        WHOLE = [287, 21, 47, 47]        # the last five minutes of heart rate, the last hour with steps, the last half hour of stress and HRV
+        ring = {'name': 'COLMI Ring 2', 'keeps': 7, 'allOn': True, 'ringFields': ['sleep', 'hrv', 'stress', 'temp']}
+        ctx, page, errors = open_page(browser, base, ring)
+        page.evaluate(away); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        check(page.evaluate(HAS)[2] == [4, 150, 12, 24, 24], 'before: the day it was last read stops at half past twelve (' + str(page.evaluate(HAS)[2]) + ')')
+        page.click('#bConnect')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=30000)
+        got = page.evaluate(HAS)
+        check(got[2] == [4] + WHOLE, 'the rest of that day comes in: heart rate, steps, stress and HRV to the end of it (' + str(got[2]) + ')')
+        check(got[:6] == [[i] + WHOLE for i in (6, 5, 4, 3, 2, 1)], 'and so does every other day the ring still keeps (' + str(got[:6]) + ')')
+        st = page.evaluate('window.__ringState')
+        check(st['heartAsks'] == st['stepAsks'] == [0, 1, 2, 3, 4, 5, 6] and st['stressAsks'] == [0, 1, 2, 3, 4, 5, 6] and st['hrvAsks'] == [0, 1, 2, 3, 4, 5, 6], 'the newest days first, each asked for once (' + str(st['heartAsks']) + ', stress ' + str(st['stressAsks']) + ')')
+        page.wait_for_function("() => new Set(window.__sent.map(x => x.path)).size >= 7", timeout=8000)
+        docs = {x['data']['day']: x['data'] for x in page.evaluate('window.__sent')}
+        four = docs[sorted(docs)[2]]
+        check(len(docs) == 7 and len(four['hr']) == 288 and len(four['stress']) == len(four['hrv']) == 48, 'Claude gets all seven days, that one whole (' + str(len(docs)) + ' days, ' + str(len(four['stress'])) + ' half hours of stress)')
+        why = [landing_sync.check_op({'id': 'testtesttest', 'ts': int(__import__('time').time() * 1000), 'w': 'set', 'p': 'ring/' + d, 'd': docs[d]}, {}) for d in sorted(docs)]
+        check(why == [None] * 7, "and the run's tool takes every one of them (" + str([w for w in why if w]) + ')')
+        # the ring drops out and comes back: only the last three days are asked for again
+        page.evaluate('window.__ringState.heartAsks.length = 0; window.__mockDrop()')
+        page.wait_for_function("() => window.__ringState.heartAsks.length >= 3 && document.getElementById('what').textContent === 'Live'", timeout=30000)
+        again = page.evaluate('window.__ringState.heartAsks')
+        check(again == [0, 1, 2], "next time the days it has in full aren't asked for again (" + str(again) + ')')
+        check(not errors, 'no errors reading a ring after a few days away' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+        # the connection breaks off while the older days come in: the next one brings what was left over
+        ctx, page, errors = open_page(browser, base, ring)
+        page.evaluate(away); page.reload(); page.wait_for_function('() => !!window.LandingHealth')
+        page.click('#bConnect')
+        page.wait_for_function("() => window.__ringState.heartAsks.indexOf(4) >= 0", timeout=30000)
+        page.evaluate('window.__mockDrop()')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=30000)
+        got = page.evaluate(HAS); st = page.evaluate('window.__ringState')
+        check(got[:6] == [[i] + WHOLE for i in (6, 5, 4, 3, 2, 1)], 'when the connection breaks off halfway, the next one brings the days left over (' + str(got[:6]) + ')')
+        check(st['heartAsks'][:5] == [0, 1, 2, 3, 4] and st['heartAsks'][5:] == [0, 1, 2, 3, 4, 5, 6], 'a day counts as read only when the connection held to the end (' + str(st['heartAsks']) + ')')
+        ctx.close()
+        # a ring that knows only today's stress: its answer never lands on another day, and it isn't asked over and over
+        ctx, page, errors = open_page(browser, base, dict(ring, stressToday=True))
+        page.evaluate("navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }")
+        page.click('#bConnect')
+        page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=30000)
+        got = page.evaluate(HAS); st = page.evaluate('window.__ringState')
+        check([x[3] for x in got[:6]] == [-1] * 6 and [x[1:3] for x in got[:6]] == [WHOLE[:2]] * 6, "a ring that answers with today's stress whatever the day: none of it lands on an earlier day (" + str([x[3] for x in got]) + ')')
+        page.evaluate("document.getElementById('bCopy').click()"); page.wait_for_function('() => !!window.__copied', timeout=3000)
+        told = page.evaluate('window.__copied')
+        check('stress on (days ago: 1 says 0, 2 says 0, 3 says 0, 4 says 0, 5 says 0, 6 says 0)' in told and 'logs yes (6 of the 6 days before today in full)' in told, 'the details for Claude say what the ring answered (' + next((x[:110] for x in told.split('\n') if x.startswith('By itself')), '') + ')')
+        check(not errors, 'no errors with such a ring' + ('' if not errors else ': ' + ' | '.join(errors[:3])))
+        ctx.close()
+        # a day whose heart rate breaks off halfway: asked for again next time, but not forever
+        def asks_after_a_drop(page):
+            page.evaluate('window.__ringState.heartAsks.push(-1); window.__mockDrop()')      # -1 marks the drop
+            page.wait_for_function("() => { const a = window.__ringState.heartAsks; return a.lastIndexOf(2) > a.lastIndexOf(-1) && document.getElementById('what').textContent === 'Live'; }", timeout=30000)
+            a = page.evaluate('window.__ringState.heartAsks')
+            return a[len(a) - a[::-1].index(-1):]
+        for times, how in ((1, 'an answer cut short'), (9, 'a ring that always cuts a day short')):
+            ctx, page, errors = open_page(browser, base, dict(ring, cutShort=[5, times]))
+            page.click('#bConnect')
+            page.wait_for_function("() => document.getElementById('what').textContent === 'Live'", timeout=30000)
+            first = page.evaluate(HAS)[1]
+            second = asks_after_a_drop(page); then = page.evaluate(HAS)[1]; third = asks_after_a_drop(page)
+            check(first[1] < 130 and first[2:] == WHOLE[1:] and second == [0, 1, 2, 5] and third == [0, 1, 2], how + ': that day is asked for once more, and then left alone (' + str(second) + ', then ' + str(third) + ')')
+            check(then[1] == (WHOLE[0] if times == 1 else first[1]), 'and ' + ('the rest of it comes in' if times == 1 else 'what came of it stays') + ' (' + str(first[1]) + ', then ' + str(then[1]) + ' of 287)')
+            check(not errors, 'no errors with ' + how + ('' if not errors else ': ' + ' | '.join(errors[:3])))
             ctx.close()
 
         # ---------- a ring that measures blood oxygen only when asked the plain way ----------

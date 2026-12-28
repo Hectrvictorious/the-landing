@@ -210,8 +210,9 @@ t('HRV, stress and skin temperature settings, as Gadgetbridge sends them', () =>
   assert.deepStrictEqual(Ring.read.stressSettings(Ring.packet(0x36, [1, 0])), { enabled: false });
   assert.deepStrictEqual(Ring.read.tempSettings(Ring.packet(0x3a, [3, 1, 1])), { enabled: true });
   assert.strictEqual(Ring.read.tempSettings(Ring.packet(0x3a, [2, 1, 1])), null);
-  // the logs: stress takes no day, HRV takes the days ago as four bytes, low first
-  same(Ring.build.stressLog(), [0x37, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x37]);
+  // the logs: both take the days ago, HRV as four bytes, low first
+  same(Ring.build.stressLog(0), [0x37, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x37]);
+  same(Ring.build.stressLog(3), [0x37, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3a]);
   same(Ring.build.hrvLog(2).slice(0, 6), [0x39, 2, 0, 0, 0, 0]);
 });
 
@@ -219,15 +220,16 @@ t('a day of stress or HRV, a reading every half hour', () => {
   const v = Array.from({ length: 48 }, (_, i) => (i % 5 === 4 ? 0 : 20 + i));
   const r = Ring.halfHourReader();
   assert.strictEqual(r.feed(Ring.packet(0x37, [0, 5, 30])), null);                         // the log is coming
-  assert.strictEqual(r.feed(Ring.packet(0x37, [1, 30].concat(v.slice(0, 12)))), null);       // twelve, from byte 3
+  assert.strictEqual(r.feed(Ring.packet(0x37, [1, 2].concat(v.slice(0, 12)))), null);        // two days ago; twelve, from byte 3
   assert.strictEqual(r.feed(Ring.packet(0x37, [2].concat(v.slice(12, 25)))), null);          // thirteen, from byte 2
   assert.strictEqual(r.feed(Ring.packet(0x37, [3].concat(v.slice(25, 38)))), null);
   const out = r.feed(Ring.packet(0x37, [4].concat(v.slice(38, 51))));
   assert(out && out.done && out.any);
   assert.deepStrictEqual(out.values, v);
+  assert.strictEqual(out.ago, 2);                                                            // the day the ring says it is for
   assert.strictEqual(Ring.halfHourReader().feed(Ring.packet(0x39, [255])).none, true);      // no log
-  const half = Ring.halfHourReader(); half.feed(Ring.packet(0x39, [1, 30, 50]));
-  assert.strictEqual(half.partial().values[0], 50);                                          // the ring went quiet: keep what came
+  const half = Ring.halfHourReader(); half.feed(Ring.packet(0x39, [1, 1, 50]));
+  assert.deepStrictEqual([half.partial().values[0], half.partial().ago], [50, 1]);           // the ring went quiet: keep what came
   assert.strictEqual(Ring.halfHourReader().partial(), null);
 });
 
