@@ -21,6 +21,7 @@
   const $ = id => document.getElementById(id);
   const LS = 'tl.';
   const KEEP_DAYS = 30;
+  const RING_DAYS = 7;             // how many days of its own logs the ring keeps, today included
   const LIVE_LIMIT = 15 * 60000;   // a live session pauses itself after this long, to spare the ring's battery
   const QUIET = 6000;              // no word from the ring this long while live: its reading ended, start another
   const TEST = window.__LANDING_TEST__ || {};
@@ -108,6 +109,8 @@
     const out = h && typeof h === 'object' && h.v === 1 && h.days && typeof h.days === 'object' ? h : { v: 1, days: {} };
     out.device = out.device && typeof out.device === 'object' ? out.device : {};
     out.sent = out.sent && typeof out.sent === 'object' ? out.sent : {};
+    /* the days that are over and came in whole: true, or 1 while something was missing the one time they were asked for */
+    out.full = out.full && typeof out.full === 'object' ? out.full : {};
     out.prefs = Object.assign({ autoLive: true }, out.prefs && typeof out.prefs === 'object' ? out.prefs : {});
     if (typeof out.prefs.nick !== 'string') delete out.prefs.nick;
     /* whether Chrome kept the ring: when it was last picked while Chrome could look rings up again (getDevices), and
@@ -125,6 +128,7 @@
       const cut = addDays(todayS(), -(KEEP_DAYS - 1));
       Object.keys(H.days).forEach(k => { if (k < cut) delete H.days[k]; });
       Object.keys(H.sent).forEach(k => { if (k < cut) delete H.sent[k]; });
+      Object.keys(H.full).forEach(k => { if (k < cut) delete H.full[k]; });
       /* a short summary of every day kept, and what is worth a look about last night, for The Landing's own Health
          card (its week, and his usual from the weeks before) */
       for (const k of Object.keys(H.days)) {
@@ -302,11 +306,12 @@
     services: [],
     checks: {},            // name -> true / false / undefined
     syncing: false, lastSync: 0,
+    stressPast: [],        // what the ring said when asked for an earlier day's stress, for the details
     claude: '',            // linked, unlinked
     locked: false,         // this device isn't linked to The Landing
     autoFails: 0,          // connections tried by the page itself that failed in a row
     missed: false,         // the last chooser closed with no ring picked
-    log: []                // the last messages, for "Copy the details"
+    log: [], big: []       // the last messages, and those of the large-data channel, for "Copy the details"
   };
   const L = { on: false, since: 0, heard: 0, value: 0, valueAt: 0, err: 0, trace: [], acc: null, timer: 0 };
   let sayT = 0;
@@ -316,6 +321,8 @@
     S.log.push((dir === 'in' ? 'in  ' : 'out ') + R.hex(p));
     if (S.log.length > 40) S.log.splice(0, S.log.length - 40);
   }
+  /* kept apart, because a few days of logs on the other channel would push these out of the list */
+  function noteBig(line) { S.big.push(line); if (S.big.length > 16) S.big.splice(0, S.big.length - 16); }
 
   /* ---------- Bluetooth ---------- */
   const B = { dev: null, picked: false, server: null, tx: null, rx: null, ready: false, wq: Promise.resolve(), cq: Promise.resolve(), waiters: [], big: null, bq: Promise.resolve(), bigWait: null };
@@ -360,7 +367,7 @@
     if (B.dev && B.dev !== dev) { try { B.dev.removeEventListener('gattserverdisconnected', gone); } catch (e) { /* old ring */ } }
     B.dev = dev;
     dev.addEventListener('gattserverdisconnected', gone);
-    if (H.device.id !== dev.id) { H.device = { id: dev.id, name: dev.name || '' }; S.checks = {}; }
+    if (H.device.id !== dev.id) { H.device = { id: dev.id, name: dev.name || '' }; H.full = {}; S.checks = {}; }
     H.device.name = dev.name || H.device.name || '';
     save();
   }
@@ -517,9 +524,8 @@
   function heardBig(ev) {
     const dv = ev.target.value;
     const p = new Uint8Array(dv.buffer.slice(dv.byteOffset, dv.byteOffset + dv.byteLength));
-    /* only where an answer begins, and how long it will be: all its pieces would push everything else out of the list */
-    if (p[0] === 0xbc && p.length >= 6) S.log.push('big in  ' + R.hex(p.subarray(0, 8)) + ' … (' + (6 + (p[2] | (p[3] << 8))) + ' bytes)');
-    if (S.log.length > 40) S.log.splice(0, S.log.length - 40);
+    /* only where an answer begins, and how long it will be */
+    if (p[0] === 0xbc && p.length >= 6) noteBig('big in  ' + R.hex(p.subarray(0, 8)) + ' … (' + (6 + (p[2] | (p[3] << 8))) + ' bytes)');
     if (B.bigWait) B.bigWait.feed(p);
   }
   /* One request at a time; each answer is put together from its pieces. Most requests get one answer. For one that gets
@@ -538,7 +544,7 @@
       }, cancel: done };
       B.bigWait = w; arm();
       const req = R.build.bigData(type, days);
-      S.log.push('big out ' + R.hex(req));
+      noteBig('big out ' + R.hex(req));
       const big = B.big;
       Promise.resolve().then(() => (big.tx.properties && big.tx.properties.write === false && big.tx.writeValueWithoutResponse ? big.tx.writeValueWithoutResponse(req)
         : big.tx.writeValueWithResponse ? big.tx.writeValueWithResponse(req) : big.tx.writeValue(req))).catch(done);
@@ -621,19 +627,27 @@
   }
   const oxygenSetting = want => autoSetting('o2', want);
 
-  /* ---------- reading the ring's logs ---------- */
+  /* ---------- reading the ring's logs ----------
+     Each answer brings a whole day, so it replaces what the phone had of that day. One that was cut short does so only
+     when it reaches at least as far into the day. The readers of a day say true when the ring said all it has, 'part'
+     when its answer was cut short, and false when none came. */
+  const reach = a => { let n = Array.isArray(a) ? a.length : 0; while (n && !a[n - 1]) n--; return n; };
+  const fuller = (out, now, had) => !out.partial || reach(now) >= reach(had);
   async function readHeart(s) {
     const r = R.hrLogReader(); let any = false;
     const out = await ask(R.build.hrLog(Math.floor(R.clock(dateOf(s)) / 1000)), p => { any = true; return r.feed(p); }, 3000, () => (any ? r.partial() : null));
     if (!out) return false;          // no answer at all
-    if (out.none) return true;       // it answered: nothing logged that day
+    const said = out.partial ? 'part' : true;
+    if (out.none) return said;       // it answered: nothing logged that day
     const day = out.start ? ymd(R.fromClock(out.start * 1000)) : s;
     const v = out.values.slice();
     while (v.length && !v[v.length - 1]) v.pop();
-    if (!v.length && !(H.days[day] && H.days[day].hr)) return true;
-    rec(day).hr = { range: out.range, v: v };
-    rec(day).read = Date.now();
-    return true;
+    const had = H.days[day] && H.days[day].hr;
+    if ((v.length || had) && fuller(out, v, had && had.v)) {
+      rec(day).hr = { range: out.range, v: v };
+      rec(day).read = Date.now();
+    }
+    return said;
   }
   async function readSteps(offset) {
     const r = R.stepsReader(); let any = false;
@@ -642,11 +656,11 @@
     const fresh = {};
     out.rows.forEach(row => {
       const d = R.fromClock(row.clock); const s = ymd(d); const h = d.getHours();
-      const x = rec(s);
-      if (!fresh[s]) { fresh[s] = 1; x.steps = new Array(24).fill(0); x.meters = new Array(24).fill(0); x.kcal = new Array(24).fill(0); }
+      const x = fresh[s] || (fresh[s] = { steps: new Array(24).fill(0), meters: new Array(24).fill(0), kcal: new Array(24).fill(0) });
       x.steps[h] += row.steps; x.meters[h] += row.meters; x.kcal[h] = Math.round((x.kcal[h] + row.cal / 1000) * 10) / 10;
     });
-    return true;
+    Object.keys(fresh).forEach(s => { if (fuller(out, fresh[s].steps, (H.days[s] || {}).steps)) Object.assign(rec(s), fresh[s]); });
+    return out.partial ? 'part' : true;
   }
   /* The last week's nights, each filed under the day it ended. */
   async function readSleep() {
@@ -657,13 +671,20 @@
     S.sleepRead = Date.now();
     return true;
   }
-  /* Today's stress, or one day's HRV (0 is today): a reading every half hour. */
+  /* One day's stress or HRV (0 is today): a reading every half hour. An earlier day's stress counts only when the ring
+     says it is for that day: a ring that only knows today's would answer with today's, and has no more to say. */
   async function readHalfHours(kind, ago) {
     const r = R.halfHourReader(); let any = false;
-    const out = await ask(kind === 'stress' ? R.build.stressLog() : R.build.hrvLog(ago), p => { any = true; return r.feed(p); }, 3000, () => (any ? r.partial() : null));
+    const out = await ask(kind === 'stress' ? R.build.stressLog(ago) : R.build.hrvLog(ago), p => { any = true; return r.feed(p); }, 3000, () => (any ? r.partial() : null));
+    if (kind === 'stress' && ago) {
+      const other = !!out && !out.none && out.ago !== ago;
+      S.stressPast.push(ago + (!out ? ' no answer' : out.none ? ' none' : other ? ' says ' + out.ago : ' ok'));
+      if (other) return true;
+    }
     if (!out) return false;
-    if (!out.none && out.any) rec(addDays(todayS(), -ago))[kind] = out.values.slice(0, 48);
-    return true;
+    const s = addDays(todayS(), -ago);
+    if (!out.none && out.any && fuller(out, out.values, (H.days[s] || {})[kind])) rec(s)[kind] = out.values.slice(0, 48);
+    return out.partial ? 'part' : true;
   }
   /* Skin temperature, two readings an hour, for the days the ring keeps. The ring sends each day as an answer of its own,
      oldest first, so this listens until today's has come. (It used to stop after the first answer, so a day came in only
@@ -696,23 +717,40 @@
     R.oxygenDays(p).forEach(d => { if (d.hours.length && d.ago < KEEP_DAYS) rec(addDays(t, -d.ago)).o2h = d.hours; });
     return true;
   }
+  /* Heart rate, steps, stress and HRV come one day at a time, and the ring keeps a week of them. A reading takes the
+     last few days ("days"), and then each day before those that the ring still keeps and that didn't come in whole since
+     it was over, so a few days away from the ring lose nothing. (It used to stop at the last few days, and what the ring
+     had logged between the reading before and those never came in.) What is new comes first; if the connection breaks
+     off, the days left over wait for the next reading. A day with something missing is asked for once more, not forever. */
   async function sync(days, quiet) {
     if (!B.ready || S.syncing) return;
     S.syncing = true; renderTop();
     const wasLive = L.on;
     if (wasLive) await liveStop('', true);
-    if (!quiet) say(days > 3 ? 'Reading the past week from the ring…' : 'Reading the ring\'s log…');
+    const t = todayS(), last = [], owed = [];
+    for (let i = 0; i < RING_DAYS; i++) { if (i < days) last.push(i); else if (H.full[addDays(t, -i)] !== true) owed.push(i); }
+    if (!quiet) say(last.length + owed.length > 3 ? 'Reading the past week from the ring…' : 'Reading the ring\'s log…');
     let got = false;
-    try {
-      const t = todayS();
-      for (let i = 0; i < days && B.ready; i++) {
-        if (await readHeart(addDays(t, -i))) got = true;
-        if (await readSteps(i)) got = true;
+    const read = async list => {
+      const whole = new Set(list), note = (i, said) => { if (said !== true) whole.delete(i); return said; };
+      for (const i of list) {
+        if (!B.ready) break;
+        if (note(i, await readHeart(addDays(t, -i)))) got = true;
+        if (note(i, await readSteps(i))) got = true;
       }
+      if (S.stressSet !== false) {
+        let more = true;      // no answer about one earlier day: don't wait for the ones before it, this time
+        for (const i of list) if (B.ready) more = note(i, more && await readHalfHours('stress', i)) || !i;
+      }
+      if (S.hrvSet !== false) for (const i of list) if (B.ready) note(i, await readHalfHours('hrv', i));
+      if (B.ready) list.forEach(i => { const s = addDays(t, -i); if (i) H.full[s] = whole.has(i) || !!H.full[s] || 1; });
+    };
+    try {
+      S.stressPast = [];
+      await read(last);
       S.checks.logs = got;
-      if (B.ready && S.stressSet !== false) await readHalfHours('stress', 0);
-      for (let i = 0; i < Math.min(days, 7) && B.ready && S.hrvSet !== false; i++) await readHalfHours('hrv', i);
       if (B.ready && B.big) { await readSleep(); await readOxygenLog(); if (S.tempSet || days >= 7) await readTemp(); }
+      await read(owed);
       S.lastSync = Date.now(); H.device.synced = S.lastSync;
       save(true);
       if (!quiet) say(got ? '' : 'The ring didn\'t send its log this time. It will try again next time the page opens.');
@@ -1380,20 +1418,23 @@
   function detailsText() {
     const c = S.checks;
     const yes = k => (c[k] === true ? 'yes' : c[k] === false ? 'NO' : 'not yet');
+    const before = Array.from({ length: RING_DAYS - 1 }, (_, i) => addDays(todayS(), -1 - i));
     return ['The Landing · Health · ring details',
       'Ring: ' + (H.device.name || '(no name)') + (B.dev ? ' · id ' + String(B.dev.id).slice(0, 10) : ''),
       'Firmware: ' + (H.device.fw || '?') + ' · Hardware: ' + (H.device.hw || '?'),
       'Offers: ' + (S.services.join(', ') || '?'),
       'Checks: COLMI channel ' + yes('channel') + ' · clock ' + yes('clock') + ' · battery ' + yes('battery') + (S.battery ? ' (' + S.battery.level + '%)' : '')
-        + ' · log setting ' + yes('setting') + (S.hrSet ? ' (' + (S.hrSet.enabled ? 'every ' + S.hrSet.minutes + ' min' : 'off') + ')' : '') + ' · logs ' + yes('logs') + ' · live ' + yes('live'),
+        + ' · log setting ' + yes('setting') + (S.hrSet ? ' (' + (S.hrSet.enabled ? 'every ' + S.hrSet.minutes + ' min' : 'off') + ')' : '') + ' · logs ' + yes('logs')
+        + ' (' + before.filter(s => H.full[s] === true).length + ' of the ' + before.length + ' days before today in full) · live ' + yes('live'),
       'Browser: ' + (navigator.userAgent || '').replace(/\s+/g, ' ').slice(0, 160),
       'Page build: ' + ((window.LandingApp && window.LandingApp.build) || '?') + (EMBED ? ' · opened over The Landing' : ''),
       'Remembering: ' + rememberText() + ' · watching for the ring: ' + (canWatch() || (typeof BluetoothDevice !== 'undefined' && 'watchAdvertisements' in BluetoothDevice.prototype) ? 'yes' : 'no'),
       'Large-data channel: ' + (B.big ? 'open' : B.ready ? 'not offered' : '?') + ' · blood oxygen by itself: ' + onOff(S.o2Set) + ' · last night: ' + (sleepOf(H.days[todayS()] || {}) ? durText(sleepOf(H.days[todayS()]).asleep) + ' asleep' : 'none'),
-      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature log ' + S.tempRead.bytes + ' bytes in ' + S.tempRead.answers + ' answers, ' + S.tempRead.days + ' days read' + (S.tempRead.head ? ', begins ' + S.tempRead.head : '') + ')' : '') +
+      'By itself: HRV ' + onOff(S.hrvSet) + ' · stress ' + onOff(S.stressSet) + (S.stressPast.length ? ' (days ago: ' + S.stressPast.join(', ') + ')' : '') + ' · skin temperature ' + onOff(S.tempSet) + (S.tempRead ? ' (last temperature log ' + S.tempRead.bytes + ' bytes in ' + S.tempRead.answers + ' answers, ' + S.tempRead.days + ' days read' + (S.tempRead.head ? ', begins ' + S.tempRead.head : '') + ')' : '') +
         ' · today: ' + counts(todayS()) + ' · sent to Claude: ' + (S.ringFields.length ? S.ringFields.join(', ') : 'not the newer ones yet'),
       'Last blood oxygen try: ' + (H.o2last ? whenText(H.o2last.at) + ', ' + (H.o2last.got && H.o2last.got.length ? 'readings ' + H.o2last.got.join(' ') : 'no reading' + (H.o2last.err ? ' (ring said not sitting right)' : '')) : 'none yet'),
       (H.o2last && H.o2last.lines ? H.o2last.lines.join('\n') : ''),
+      'Large-data messages:', S.big.join('\n') || '(none)',
       'Last messages:', S.log.slice(-24).join('\n') || '(none)'].join('\n');
   }
   const onOff = o => (o === false ? 'no answer' : o ? (o.enabled ? 'on' : 'off') : '?');

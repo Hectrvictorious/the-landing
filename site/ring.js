@@ -108,8 +108,8 @@
     hrvSettingsWrite: on => packet(CMD.HRV_SETTINGS, [2, on ? 1 : 0]),
     tempSettingsRead: () => packet(CMD.TEMP_SETTINGS, [3, 1]),
     tempSettingsWrite: on => packet(CMD.TEMP_SETTINGS, [3, 2, on ? 1 : 0]),
-    /* today's stress log; the HRV log of a day, 0 for today (the number of days ago, four bytes, low first) */
-    stressLog: () => packet(CMD.STRESS_LOG),
+    /* a day's stress and HRV, 0 for today: the number of days ago, for HRV as four bytes, low first */
+    stressLog: daysAgo => packet(CMD.STRESS_LOG, [daysAgo & 255]),
     hrvLog: daysAgo => packet(CMD.HRV_LOG, [daysAgo & 255, 0, 0, 0]),
     /* a request on the large-data channel: seven bytes, not sixteen, as Gadgetbridge sends it. The last one says which
        days: 255 for all the ring keeps, or a number of days ago. */
@@ -164,7 +164,7 @@
         return size && sub >= size - 1 ? result() : null;
       },
       /* if the ring goes quiet before the last message, keep what came */
-      partial: () => (start ? result({ partial: true }) : { done: true, none: true })
+      partial: () => (start ? result({ partial: true }) : { done: true, none: true, partial: true })
     };
   }
 
@@ -191,22 +191,24 @@
   }
 
   /* A day of stress or HRV comes as five messages, numbered 0 to 4, one reading every half hour from midnight:
-     message 0 says the log is coming, message 1 carries the first twelve readings (bytes 3 to 14), and each one after
-     it thirteen more (bytes 2 to 14). 255 instead of a number means there is no log. A reading of 0 means none was
-     taken then. "values" has 48 places, one per half hour. */
+     message 0 says the log is coming, message 1 says which day it is for (byte 2, how many days ago) and carries the
+     first twelve readings (bytes 3 to 14), and each one after it thirteen more (bytes 2 to 14). 255 instead of a number
+     means there is no log. A reading of 0 means none was taken then. "values" has 48 places, one per half hour, and
+     "ago" is the day the ring named. */
   function halfHourReader() {
     const values = new Array(48).fill(0);
-    let any = false;
+    let any = false, ago = null;
     return {
       feed(p) {
         const n = p[1];
         if (n === 255) return { done: true, none: true, values: values };
         if (n === 0) return null;
+        if (n === 1) ago = p[2];
         const from = n === 1 ? 3 : 2, at = n === 1 ? 0 : 12 + (n - 2) * 13;
         for (let i = from; i < 15; i++) { const slot = at + i - from; if (slot < 48) { values[slot] = p[i]; if (p[i]) any = true; } }
-        return n >= 4 ? { done: true, values: values, any: any } : null;
+        return n >= 4 ? { done: true, values: values, any: any, ago: ago } : null;
       },
-      partial: () => (any ? { done: true, values: values, any: true, partial: true } : null)
+      partial: () => (any ? { done: true, values: values, any: true, ago: ago, partial: true } : null)
     };
   }
 

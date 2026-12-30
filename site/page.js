@@ -329,7 +329,7 @@
       const k = stKey(st[a.id] && st[a.id].status); if (k === 'needs') needs++;
       return '<button class="sb" type="button" data-act="area" data-id="' + esc(a.id) + '" aria-label="' + esc(a.name + ': ' + STATUS[k]) + '">' + buoy(a.buoy && a.buoy[0], a.buoy && a.buoy[1], 16) + '<span class="lamp ' + k + '"></span></button>';
     }).join('');
-    $('stripNote').innerHTML = S.areas.length ? (needs ? '<b>' + needs + '</b> need' + (needs === 1 ? 's' : '') + ' you' : 'All on course') : '';
+    $('stripNote').innerHTML = S.areas.length ? (needs ? '<b>' + needs + '</b> need' + (needs === 1 ? 's' : '') + '\u00a0you' : 'All\u00a0on course') : '';
   }
 
   function renderTabs() {

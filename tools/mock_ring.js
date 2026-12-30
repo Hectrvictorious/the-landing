@@ -18,6 +18,11 @@
                      answer of its own, oldest first and today last. 'together': all days in one answer; 'finished':
                      today only when asked for it by itself; 'one': one day for each request, the oldest first
      noHrv           the ring's firmware has no HRV: it says no to the HRV setting and log
+     keeps           how many days of heart rate, steps, stress and HRV the ring still has, today included (4 when not
+                     said; the real rings keep 7)
+     stressToday     asked for an earlier day's stress, the ring answers with today's
+     cutShort        [day, times]: that day's heart rate (so many days ago) breaks off after ten of its messages, the
+                     first so many times it is asked for
      ringFields      what The Landing's morning run takes besides the old fields (meta/config.ringFields), e.g. ['hrv']
      unlinked        the phone isn't linked to The Landing (Health should stay locked)
      remembered      Chrome already knows this ring (getDevices finds it)
@@ -39,7 +44,8 @@
   const u32 = (p, at) => (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
   const log = window.__ringLog = [];
   const state = window.__ringState = { settings: { enabled: true, minutes: MODE.halfHourly ? 30 : 5 }, o2: !!MODE.o2On, o2Writes: [], bigAsks: [], clock: null, continues: 0, starts: 0, stops: 0, finds: 0, liveStarts: [],
-    hrv: !!MODE.allOn, stress: !!MODE.allOn, temp: !!MODE.allOn, autoWrites: [], hrvAsks: [], stressAsks: 0 };
+    hrv: !!MODE.allOn, stress: !!MODE.allOn, temp: !!MODE.allOn, autoWrites: [], heartAsks: [], stepAsks: [], hrvAsks: [], stressAsks: [] };
+  const KEEPS = MODE.keeps || 4;
 
   /* a made-up day: asleep until 6:30, a walk at 7:30, ordinary the rest; nothing logged after "now" today */
   const dayStartLocal = off => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - off); return d; };
@@ -60,7 +66,8 @@
     const slots = [[30, 900], [31, 1150], [32, 400], [48, 300], [49, 220], [70, 650], [71, 800], [84, 120]];
     slots.forEach(([slot, steps]) => {
       if (off === 0 && slot * 15 > now.getHours() * 60 + now.getMinutes()) return;
-      rows.push({ slot: slot, steps: steps - off * 50, meters: Math.round((steps - off * 50) * 0.74), cal: Math.round((steps - off * 50) * 41) });
+      const n = Math.max(20, steps - off * 50);
+      rows.push({ slot: slot, steps: n, meters: Math.round(n * 0.74), cal: Math.round(n * 41) });
     });
     return { d: d, rows: rows };
   }
@@ -103,9 +110,9 @@
     }
     return v;
   }
-  function sendHalves(cmd, v) {
+  function sendHalves(cmd, v, ago) {
     send(pk(cmd, [0, 5, 30]));
-    send(pk(cmd, [1, 30].concat(v.slice(0, 12))));
+    send(pk(cmd, [1, ago].concat(v.slice(0, 12))));
     for (let n = 2; n <= 4; n++) send(pk(cmd, [n].concat(v.slice(12 + (n - 2) * 13, 12 + (n - 1) * 13))));
   }
   /* skin temperature, on the hour and at half past: about 34 °C at night and 33 by day (r = (°C - 20) * 10). Each day is
@@ -125,7 +132,11 @@
     async startNotifications() { return this; }
     async stopNotifications() { return this; }
     async readValue() { const b = new TextEncoder().encode(this.text || ''); return new DataView(b.buffer); }
-    async writeValueWithoutResponse(v) { const u = new Uint8Array(v.buffer.slice(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)); await wait(3); ring.receive(u); }
+    async writeValueWithoutResponse(v) {
+      const u = new Uint8Array(v.buffer.slice(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)); await wait(3);
+      if (!device.gatt.connected) throw new DOMException('GATT Server is disconnected. Cannot perform GATT operations.', 'NetworkError');      // as Chrome does
+      ring.receive(u);
+    }
     async writeValueWithResponse(v) { return this.writeValueWithoutResponse(v); }
     async writeValue(v) { return this.writeValueWithoutResponse(v); }
   }
@@ -203,16 +214,18 @@
           const want = u32(p, 1);
           const t = dayStartLocal(0), today = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / 1000;
           const off = Math.round((today - want) / 86400);
-          if (off < 0 || off > 3) { send(pk(21, [255])); break; }
+          state.heartAsks.push(off);
+          if (off < 0 || off >= KEEPS) { send(pk(21, [255])); break; }
           const v = heartFor(off);
+          const cut = MODE.cutShort && MODE.cutShort[0] === off && state.heartAsks.filter(x => x === off).length <= MODE.cutShort[1];
           send(pk(21, [0, 24, 5]));
           send(pk(21, [1, want & 255, (want >>> 8) & 255, (want >>> 16) & 255, (want >>> 24) & 255].concat(v.slice(0, 9))));
-          for (let k = 2; k < 24; k++) send(pk(21, [k].concat(v.slice(9 + (k - 2) * 13, 9 + (k - 1) * 13).concat(new Array(13).fill(0)).slice(0, 13))));
+          for (let k = 2; k < (cut ? 10 : 24); k++) send(pk(21, [k].concat(v.slice(9 + (k - 2) * 13, 9 + (k - 1) * 13).concat(new Array(13).fill(0)).slice(0, 13))));
           break;
         }
         case 67: {
-          const off = p[1];
-          if (off > 3) { send(pk(67, [255])); break; }
+          const off = p[1]; state.stepAsks.push(off);
+          if (off >= KEEPS) { send(pk(67, [255])); break; }
           const x = stepRowsFor(off);
           if (!x.rows.length) { send(pk(67, [255])); break; }
           send(pk(67, [0xf0, x.rows.length, 1]));
@@ -237,12 +250,18 @@
           if (p[2] === 1) send(pk(58, [3, 1, state.temp ? 1 : 0]));
           else { state.temp = p[3] === 1; state.autoWrites.push([58, p[3]]); send(pk(58, [3, 2, p[3]])); }
           break;
-        case 55: state.stressAsks++; sendHalves(55, halfValues('stress', 0)); break;
+        case 55: {
+          state.stressAsks.push(p[1]);
+          const off = MODE.stressToday ? 0 : p[1];
+          if (off >= KEEPS) { send(pk(55, [255])); break; }
+          sendHalves(55, halfValues('stress', off), off);
+          break;
+        }
         case 57: {
           if (MODE.noHrv) { send(pk(57 | 128)); break; }
           const off = u32(p, 1); state.hrvAsks.push(off);
-          if (off > 6) { send(pk(57, [255])); break; }
-          sendHalves(57, halfValues('hrv', off));
+          if (off >= KEEPS) { send(pk(57, [255])); break; }
+          sendHalves(57, halfValues('hrv', off), off);
           break;
         }
         case 105: startLive(p[1], p[2]); break;

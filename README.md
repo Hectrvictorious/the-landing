@@ -185,8 +185,9 @@ instead of once.
   page, and never between the marks. The rest of Health's styles only lay out its numbers.
 - Before and after any change to the look, run `python3 tools/look.py <folder> --harbor` and compare the pictures
   (`--only page` or `--only health` for one of the two). It fails if a view throws an error, comes out empty, loses a
-  heading or an icon, if the sun sits behind the name or the date, if Health no longer matches the main page, or if
-  something on Health sticks out of a small screen.
+  heading or an icon, if the sun sits behind the name or the date, if a buoy on the strip below the harbor can't be seen
+  and tapped at a phone's width, if Health no longer matches the main page, or if something on Health sticks out of a
+  small screen.
 - The styles and `page.js` are built from the private page in Claude, so a change to the look goes into the private
   page too before the app is next rebuilt from it.
 
@@ -250,10 +251,19 @@ which is why this page lives only here.
   never says Ready over something Health found worth a look. With no night from the ring, or before there are five
   earlier days to compare with, it says nothing. It is an observation, never advice or a diagnosis.
 - It shows the heart rate live (the ring measures for as long as the page is open; a live session pauses itself after
-  15 minutes to spare the ring's battery), reads the ring's own heart-rate log and steps for the last three days each
-  time it connects (a week on request), checks blood oxygen on demand, and can turn on or change how often the ring
-  logs heart rate by itself. The day's line joins readings up to three times as far apart as they usually are, so a ring
-  that logs every half hour gets a line too, and a gap still shows as a gap.
+  15 minutes to spare the ring's battery), reads the ring's own logs each time it connects, checks blood oxygen on
+  demand, and can turn on or change how often the ring logs heart rate by itself. The day's line joins readings up to
+  three times as far apart as they usually are, so a ring that logs every half hour gets a line too, and a gap still
+  shows as a gap.
+- The ring keeps a week of heart rate, steps, stress, HRV, sleep and skin temperature, and three days of its own blood
+  oxygen checks (the maker's developer guides say so, in https://github.com/krishnakrsingh/h59-band-application,
+  docs/RE_SDK_PDF.md; an R09 read for sseed-presence, below, gave three days of blood oxygen too).
+  Heart rate, steps, stress and HRV come one day at a time. Each reading takes the last three days, and then every
+  earlier day the ring still has that Health hasn't asked for since that day was over (`full` in `tl.ring` lists the days
+  that are done), so up to a week away from the ring loses nothing but blood oxygen. A connection that breaks off
+  leaves the days not finished for the next time, and an answer cut short never replaces a longer log. Until December
+  28, 2026 a reading stopped at three days: after three days without one, the rest of the last day read was gone, and
+  so was every day between.
 - From the top, Health has the live number with three things to tap (live heart rate, blood oxygen, Find my ring); the
   day, with the last seven days in a row to tap, what is worth a look, and a tile for each number (resting heart rate,
   HRV and skin temperature beside their usual); the night; the day's heart rate and steps; the week as a table, where a
@@ -286,9 +296,12 @@ which is why this page lives only here.
 - HRV, stress and skin temperature: rings that have them measure them by themselves once asked, and the page asks
   the first time it meets one (stress `36 02 01`, HRV `38 02 01`, skin temperature `3A 03 02 01`, after reading each
   setting with `36 01`, `38 01` and `3A 03 01`); Ring settings can turn each off, and the page remembers the choice.
-  Stress (`37`, today only) and HRV (`39` and how many days ago) come over the main channel as five pieces: a header, then
-  one value per half hour from midnight (12 in the first piece, 13 in each of the other three), 0 meaning none and a
-  piece number of 255 meaning no log. Skin temperature comes over the large-data channel (`BC 25 01 00 FF 00 FF`), each
+  Stress (`37`) and HRV (`39`), each with how many days ago, come over the main channel as five pieces: a header, then
+  one value per half hour from midnight (12 in the first piece after the day it is for, 13 in each of the other three), 0
+  meaning none and a piece number of 255 meaning no log. Until December 28, 2026 the page asked for stress without a day,
+  which is today's, as Gadgetbridge does; QRing asks for each day (OpenStrap's protocol notes, below, and the maker's
+  guides). A past day's stress counts only when the answer names that day.
+  Skin temperature comes over the large-data channel (`BC 25 01 00 FF 00 FF`), each
   day as an answer of its own, the oldest first and today last: how many days ago, the minutes between readings (30),
   then 48 readings from midnight on, each tenths of a degree above 20 °C. The page listens until today's answer has come.
   When today is left out it asks for it by itself (`BC 25 01 00 BF 40 00`), and when only one day came it asks for each
